@@ -1,0 +1,39 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Print the brief index, or one brief
+
+Usage: vitrify brief [OPTIONS] [TASK]
+
+Arguments:
+  [TASK]
+          The brief to print; without it, the index of briefs
+
+Options:
+      --part <N>
+          Print one part of a brief that prints in parts
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   nothing on disk: the briefs are part of this binary; the settings in force,
+         for the values a brief names
+Writes:  nothing
+Prints:  the index (each brief, who reads it, and when, and what prints in parts), or
+         the brief, in a frame: its first line gives its length and its last line, and
+         the last line is that line. Read it, or a file you saved it to, whole.
+         A brief longer than 10 KiB or 250 lines prints in parts at its `##` headings;
+         every part lists all the parts, and each part's end line names the next
+         (`vitrify brief <task> --part <n>`).
+Exit status: 0 printed · 3 an unknown task, or a part that does not exist
+Config:  the settings a brief names: run.*, lint.readset_budget_bytes, mainline,
+         harness.preferred
+Reading: read a brief whole, to its end line, before acting on any of it. Never cut it
+         with head, tail, grep or sed -n; if your tool truncates output, run
+         `vitrify brief <task> > <file>` and read the file to its end.
+Examples:
+  vitrify brief
+  vitrify brief author
+  vitrify brief author --part 2
+Procedure (read it whole): vitrify brief <task>

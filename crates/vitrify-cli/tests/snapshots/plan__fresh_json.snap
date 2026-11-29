@@ -1,0 +1,52 @@
+---
+source: crates/vitrify-cli/tests/plan.rs
+expression: json
+---
+{
+  "counts": {
+    "sdds": 1,
+    "generate": 4,
+    "test": 1,
+    "blocked": 0
+  },
+  "harness": null,
+  "sdds": [
+    {
+      "sdd": "calc",
+      "state": "work",
+      "generate": [
+        {
+          "unit": "U-001",
+          "reasons": [
+            "new"
+          ]
+        },
+        {
+          "unit": "U-002",
+          "reasons": [
+            "new"
+          ]
+        },
+        {
+          "unit": "U-003",
+          "reasons": [
+            "new"
+          ]
+        },
+        {
+          "unit": "U-004",
+          "reasons": [
+            "new"
+          ]
+        }
+      ],
+      "test": "never tested",
+      "dirty": []
+    }
+  ],
+  "blocked": [],
+  "notes": [],
+  "graph": [],
+  "supplied": [],
+  "uncommitted": []
+}

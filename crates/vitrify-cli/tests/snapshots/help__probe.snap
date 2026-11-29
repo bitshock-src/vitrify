@@ -1,0 +1,35 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Probe git, each harness and each role again, and update the probe record after asking
+
+Usage: vitrify probe [OPTIONS]
+
+Options:
+  -y, --yes
+          Apply the changes without asking
+
+      --json
+          Print the probe record as JSON on stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   $VITRIFY_HOME/config.toml, the repository's .vitrify/config.toml, PATH
+Writes:  the [probe] tables of $VITRIFY_HOME/config.toml, after asking; with -y, without
+         asking. A closed stdin, or any answer but yes, changes nothing.
+Prints:  one line per check (`ok:`, `FAIL:` or `untested:`), one `change:` line per change
+         to the record, the question on stderr, then what was written
+         --json: {ok, checks, record, changes, applied}; the changes go to stderr
+Exit status: 0 every check passed and the record is current or was updated
+         · 2 a check failed, or the changes were not applied
+         · 3 the machine is not set up: run `vitrify init`
+Config:  VITRIFY_HOME (default ~/.vitrify), VITRIFY_PROBE_TIMEOUT_SECS (default 60)
+Machine setup is the human's: an agent hands back any error that names `vitrify init` or
+`vitrify probe` instead of running them.
+Examples:
+  vitrify probe
+  vitrify probe -y
+  vitrify probe --json
+Procedure (read it whole): vitrify brief author

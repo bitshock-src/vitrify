@@ -1,0 +1,262 @@
+//! `vitrify init` with the stub-worker standing in for the harness CLIs:
+//! it writes every default and a probe record, refuses an existing
+//! `config.toml` (scenario 20), and fails when a role's flags are rejected
+//! (scenario 22).
+
+mod setup_kit;
+
+use predicates::prelude::*;
+use setup_kit::{Machine, stdout};
+use vitrify_cli::config::{self, DEFAULT_CONFIG};
+use vitrify_cli::harness::{self, Kind, Prompt};
+
+#[test]
+fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
+    let m = Machine::new(&["claude", "codex", "opencode"]);
+    let out = m.vitrify().arg("init").output().unwrap();
+    let text = stdout(&out);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{text}{}",
+        setup_kit::stderr(&out)
+    );
+    assert!(text.starts_with("ok: git version"), "{text}");
+    assert!(
+        text.contains(
+            "ok: claude 2.1.332 (Claude Code): claude -p --output-format stream-json --verbose, prompt on stdin"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "ok: claude generate: --model opus --effort medium --permission-mode acceptEdits"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("ok: claude judge: --model best --effort xhigh --tools \"\"\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "ok: opencode 1.19.5: opencode run --format json, prompt as the last argument"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.trim_end()
+            .ends_with("with every setting at its default and this probe"),
+        "{text}"
+    );
+
+    // the shipped defaults byte for byte, then the record
+    let written = m.config_text();
+    assert!(written.starts_with(DEFAULT_CONFIG), "{written}");
+    assert!(written.starts_with("schema = 2"));
+    let table = m.config();
+    assert_eq!(table["run"]["workers"].as_integer(), Some(20));
+    assert_eq!(table["run"]["jobs"].as_integer(), Some(0));
+    assert_eq!(
+        table["run"]["session_timeout_minutes"].as_integer(),
+        Some(30)
+    );
+    assert_eq!(table["run"]["repair_attempts"].as_integer(), Some(3));
+    assert_eq!(table["run"]["repair_cycles"].as_integer(), Some(5));
+    assert_eq!(
+        table["lint"]["readset_budget_bytes"].as_integer(),
+        Some(65536)
+    );
+    assert_eq!(
+        table["harness"]["claude"]["judge"]["model"].as_str(),
+        Some("best")
+    );
+
+    let probe = &table["probe"];
+    assert!(probe["git"].as_str().unwrap().starts_with("git version"));
+    let claude = &probe["claude"];
+    assert_eq!(claude["found"].as_bool(), Some(true));
+    assert_eq!(claude["version"].as_str(), Some("2.1.332 (Claude Code)"));
+    assert_eq!(claude["prompt"].as_str(), Some("stdin"));
+    for role in ["generate", "repair", "judge"] {
+        assert_eq!(claude[role]["works"].as_bool(), Some(true), "{role}");
+    }
+    assert_eq!(probe["codex"]["prompt"].as_str(), Some("stdin"));
+    assert_eq!(probe["opencode"]["prompt"].as_str(), Some("argument"));
+
+    // the file reads back as settings, profiles and a record a run can use
+    let cfg = config::load(&m.home, None, &[]).unwrap();
+    assert_eq!(cfg.settings, config::Settings::default());
+    let selected = harness::select(&cfg.settings, &cfg.probe, &cfg.profiles).unwrap();
+    assert_eq!(selected.kind, Kind::Claude);
+    assert_eq!(selected.prompt, Prompt::Stdin);
+}
+
+#[test]
+fn init_refuses_an_existing_config() {
+    let m = Machine::new(&["claude"]);
+    m.set_up();
+    let before = m.config_text();
+    m.vitrify()
+        .arg("init")
+        .assert()
+        .code(3)
+        .stdout("")
+        .stderr(predicate::str::contains(
+            "config.toml exists: this machine is set up",
+        ))
+        .stderr(predicate::str::contains("→ vitrify probe checks it again"));
+    assert_eq!(m.config_text(), before, "an existing file is never touched");
+}
+
+#[test]
+fn the_role_flags_reach_the_harness_with_the_prompt_as_a_run_passes_it() {
+    let mut m = Machine::new(&["claude", "opencode"]);
+    let log = m.tmp.path().join("argv.jsonl");
+    m.with_env("STUB_ARGV_LOG", log.to_str().unwrap());
+    m.set_up();
+    let calls: Vec<serde_json::Value> = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let judge = calls
+        .iter()
+        .find(|c| c["harness"] == "claude" && c["args"].to_string().contains("xhigh"))
+        .expect("the judge role ran");
+    let args: Vec<&str> = judge["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    assert_eq!(
+        args,
+        [
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            "best",
+            "--effort",
+            "xhigh",
+            "--tools",
+            ""
+        ]
+    );
+    assert_eq!(judge["prompt_via"], "stdin");
+    let oc_generate = calls
+        .iter()
+        .find(|c| c["harness"] == "opencode" && c["args"].to_string().contains("medium"))
+        .expect("opencode's generate role ran");
+    assert_eq!(oc_generate["prompt_via"], "argument");
+    assert_eq!(
+        oc_generate["args"].as_array().unwrap().last().unwrap(),
+        "Reply with the single word OK"
+    );
+}
+
+#[test]
+fn an_uninstalled_harness_is_untested_while_another_works() {
+    let mut m = Machine::new(&["claude", "codex"]);
+    m.with_env("STUB_ABSENT", "codex");
+    let out = m.vitrify().args(["init", "--json"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", setup_kit::stderr(&out));
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["record"]["claude"]["found"], true);
+    assert_eq!(json["record"]["codex"]["found"], false);
+    assert_eq!(json["record"]["opencode"]["found"], false);
+    let checks = json["checks"].as_array().unwrap();
+    assert!(
+        checks.contains(
+            &serde_json::json!({"status": "untested", "text": "codex: not found on PATH"})
+        )
+    );
+    assert!(checks.iter().all(|c| c["status"] != "FAIL"), "{checks:?}");
+    // the JSON record is what the file holds
+    let table = m.config();
+    let file_record: serde_json::Value =
+        serde_json::to_value(harness::ProbeRecord::from_toml(&table["probe"])).unwrap();
+    assert_eq!(file_record, json["record"]);
+}
+
+#[test]
+fn no_working_harness_fails_init() {
+    let m = Machine::new(&[]);
+    m.vitrify()
+        .arg("init")
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains(
+            "untested: claude: not found on PATH",
+        ))
+        .stdout(predicate::str::contains("FAIL: no harness works"));
+    // the file is written all the same, and the run will refuse
+    let cfg = config::load(&m.home, None, &[]).unwrap();
+    let err = harness::select(&cfg.settings, &cfg.probe, &cfg.profiles).unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "error: no working harness is recorded → vitrify probe"
+    );
+}
+
+#[test]
+fn a_harness_that_fails_its_headless_probe_fails_init() {
+    let mut m = Machine::new(&["claude"]);
+    m.with_env("STUB_FAIL", "claude");
+    m.vitrify()
+        .arg("init")
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains(
+            "FAIL: claude 2.1.332 (Claude Code): `claude -p --output-format stream-json --verbose` failed",
+        ))
+        .stdout(predicate::str::contains("not signed in"));
+    let probe = &m.config()["probe"]["claude"];
+    assert_eq!(probe["found"].as_bool(), Some(true));
+    assert!(probe.get("headless").is_none());
+    assert!(probe["failure"].as_str().unwrap().contains("not signed in"));
+}
+
+#[test]
+fn a_role_whose_flags_the_harness_rejects_fails_init() {
+    // scenario 22: the account cannot reach the judge's model
+    let mut m = Machine::new(&["claude"]);
+    m.with_env("STUB_REJECT", "--model=best");
+    let out = m.vitrify().arg("init").output().unwrap();
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(text.contains("ok: claude generate:"), "{text}");
+    assert!(
+        text.contains("FAIL: claude judge: --model best --effort xhigh --tools \"\": exit status 1: error: option '--model <value>' argument 'best' is invalid."),
+        "{text}"
+    );
+    assert!(text.contains("→ fix [harness.claude.judge] in "), "{text}");
+    let judge = &m.config()["probe"]["claude"]["judge"];
+    assert_eq!(judge["works"].as_bool(), Some(false));
+    assert!(
+        judge["failure"]
+            .as_str()
+            .unwrap()
+            .contains("'best' is invalid")
+    );
+
+    // so the run, not mid-run but before it starts, refuses naming probe
+    let cfg = config::load(&m.home, None, &[]).unwrap();
+    let err = harness::select(&cfg.settings, &cfg.probe, &cfg.profiles).unwrap_err();
+    assert!(err.to_string().ends_with("→ vitrify probe"), "{err}");
+}
+
+#[test]
+fn a_probe_that_hangs_times_out() {
+    let mut m = Machine::new(&["claude"]);
+    m.with_env("STUB_SLEEP_MS", "5000")
+        .with_env("VITRIFY_PROBE_TIMEOUT_SECS", "1");
+    m.vitrify()
+        .arg("init")
+        .assert()
+        .code(2)
+        .stdout(predicate::str::contains("timed out after 1 s"));
+}

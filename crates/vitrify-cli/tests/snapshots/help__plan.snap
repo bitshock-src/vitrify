@@ -1,0 +1,30 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Show what a run would do now, from the working tree
+
+Usage: vitrify plan [OPTIONS]
+
+Options:
+      --json
+          Print the plan as JSON on stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   the working tree's specs, uncommitted edits included, through a temporary index;
+         each SDD's state.json (what is stale, what needs testing); the SDD graph;
+         refs/vitrify/work; the probe record; the settings
+Writes:  nothing
+Prints:  a summary line, then one line per SDD with the units to generate and the SDDs to
+         test, and why; one per blocked unit, per note (reading-set headroom; a higher
+         run.workers when more units need code than can run at once) and per uncommitted
+         spec file, which `vitrify run` does not build: commit it first
+         --json: the same as JSON
+Exit status: 0 planned · 3 a spec cannot be read, or not in a git repository
+Config:  run.workers, lint.readset_budget_bytes, harness.preferred
+Examples:
+  vitrify plan
+  vitrify plan --json
+Procedure (read it whole): vitrify brief change

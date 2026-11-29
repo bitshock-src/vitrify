@@ -1,0 +1,477 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
+---
+{
+  "sdds": [
+    {
+      "commands": {
+        "bootstrap": "none",
+        "build": "python3 -m compileall -q calc tests",
+        "lint": "python3 -m unittest tests.test_style",
+        "test": "python3 -m unittest discover -s tests -t ."
+      },
+      "contracts": [
+        {
+          "file": {
+            "oid": "557b5ab92b1bb46398b5ffa06aad803f7db14742",
+            "path": "specs/calc/contracts/C-001-errors.md"
+          },
+          "id": "C-001",
+          "producer": {
+            "unit": "U-001"
+          },
+          "sections": [
+            {
+              "heading": "Surface",
+              "line": 5
+            },
+            {
+              "heading": "Semantics",
+              "line": 19
+            }
+          ],
+          "title": "Shared error type"
+        },
+        {
+          "file": {
+            "oid": "4259dbb7a7e0c87be26d82e33ebc018074028302",
+            "path": "specs/calc/contracts/C-002-token-stream.md"
+          },
+          "id": "C-002",
+          "producer": {
+            "unit": "U-002"
+          },
+          "sections": [
+            {
+              "heading": "Surface",
+              "line": 5
+            },
+            {
+              "heading": "Semantics",
+              "line": 17
+            }
+          ],
+          "title": "Token stream"
+        },
+        {
+          "file": {
+            "oid": "a3f2a83968061627fcb5790bb5e6c4c7e4d5bff9",
+            "path": "specs/calc/contracts/C-003-evaluation.md"
+          },
+          "id": "C-003",
+          "producer": {
+            "unit": "U-003"
+          },
+          "sections": [
+            {
+              "heading": "Surface",
+              "line": 5
+            },
+            {
+              "heading": "Semantics",
+              "line": 12
+            }
+          ],
+          "title": "Expression evaluation"
+        },
+        {
+          "file": {
+            "oid": "a7220e28268efff0fede66dab7a6d3d1984ffd5e",
+            "path": "specs/calc/contracts/C-004-cli.md"
+          },
+          "id": "C-004",
+          "producer": {
+            "unit": "U-004"
+          },
+          "sections": [
+            {
+              "heading": "Surface",
+              "line": 5
+            },
+            {
+              "heading": "Semantics",
+              "line": 12
+            }
+          ],
+          "title": "Command-line surface"
+        }
+      ],
+      "decisions": {
+        "entries": [
+          {
+            "id": "D-001",
+            "kind": "decision",
+            "line": 5,
+            "open": false
+          }
+        ],
+        "file": {
+          "oid": "021c29b4b317170df282bc44a193b14503bec879",
+          "path": "specs/calc/decisions.md"
+        },
+        "open_markers": []
+      },
+      "depends_on": [],
+      "diagnostics": [],
+      "dir": "specs/calc",
+      "file": {
+        "oid": "4301158eac666bd49a5c73ea079baa271d66f637",
+        "path": "specs/calc/sdd.md"
+      },
+      "inputs": [],
+      "prewritten_tests": [
+        "tests/__init__.py",
+        "tests/_harness.py",
+        "tests/test_cli.py",
+        "tests/test_errors.py",
+        "tests/test_evaluator.py",
+        "tests/test_style.py",
+        "tests/test_tokenizer.py"
+      ],
+      "schema_version": "3.0",
+      "scope_roots": [
+        "calc/",
+        "tests/"
+      ],
+      "sections": [
+        {
+          "heading": "Overview",
+          "line": 20
+        },
+        {
+          "heading": "Ground Rules",
+          "line": 31
+        },
+        {
+          "heading": "Technology Decisions",
+          "line": 57
+        }
+      ],
+      "slug": "calc",
+      "state_file": null,
+      "status": "Active",
+      "tdd": "../../docs/tdd/calc.md",
+      "tdd_path": "docs/tdd/calc.md",
+      "tests": [
+        "tests/"
+      ],
+      "title": "calc — exact rational expression evaluator",
+      "units": [
+        {
+          "consumes": [
+            "C-001"
+          ],
+          "file": {
+            "oid": "c8a89856740bec5bd32b4351bdd1682da7f6064e",
+            "path": "specs/calc/units/U-001-errors.md"
+          },
+          "id": "U-001",
+          "open": [],
+          "owns": [
+            "calc/errors.py"
+          ],
+          "requirements": [
+            {
+              "id": "U-001.R1",
+              "line": 13,
+              "number": 1
+            },
+            {
+              "id": "U-001.R2",
+              "line": 15,
+              "number": 2
+            },
+            {
+              "id": "U-001.R3",
+              "line": 17,
+              "number": 3
+            },
+            {
+              "id": "U-001.R4",
+              "line": 19,
+              "number": 4
+            }
+          ],
+          "rows": [
+            {
+              "command": "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_errors.py",
+              "covers": {
+                "some": [
+                  1,
+                  2,
+                  3,
+                  4
+                ]
+              },
+              "line": 37
+            }
+          ],
+          "sections": [
+            {
+              "heading": "Requirements",
+              "line": 11
+            },
+            {
+              "heading": "Implementation",
+              "line": 23
+            },
+            {
+              "heading": "Verification",
+              "line": 33
+            }
+          ],
+          "title": "Shared error type"
+        },
+        {
+          "consumes": [
+            "C-001",
+            "C-002"
+          ],
+          "file": {
+            "oid": "1c21748dffcd8e75197a5e423d57514b9127a4ef",
+            "path": "specs/calc/units/U-002-tokenizer.md"
+          },
+          "id": "U-002",
+          "open": [],
+          "owns": [
+            "calc/tokenizer.py"
+          ],
+          "requirements": [
+            {
+              "id": "U-002.R1",
+              "line": 13,
+              "number": 1
+            },
+            {
+              "id": "U-002.R2",
+              "line": 16,
+              "number": 2
+            },
+            {
+              "id": "U-002.R3",
+              "line": 18,
+              "number": 3
+            },
+            {
+              "id": "U-002.R4",
+              "line": 20,
+              "number": 4
+            },
+            {
+              "id": "U-002.R5",
+              "line": 22,
+              "number": 5
+            },
+            {
+              "id": "U-002.R6",
+              "line": 24,
+              "number": 6
+            }
+          ],
+          "rows": [
+            {
+              "command": "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_tokenizer.py",
+              "covers": "all",
+              "line": 45
+            }
+          ],
+          "sections": [
+            {
+              "heading": "Requirements",
+              "line": 11
+            },
+            {
+              "heading": "Implementation",
+              "line": 27
+            },
+            {
+              "heading": "Verification",
+              "line": 41
+            }
+          ],
+          "title": "Tokenizer"
+        },
+        {
+          "consumes": [
+            "C-001",
+            "C-002",
+            "C-003"
+          ],
+          "file": {
+            "oid": "e4447c9c08f40b08314c3f936739e42c676f81e0",
+            "path": "specs/calc/units/U-003-evaluator.md"
+          },
+          "id": "U-003",
+          "open": [],
+          "owns": [
+            "calc/evaluator.py"
+          ],
+          "requirements": [
+            {
+              "id": "U-003.R1",
+              "line": 13,
+              "number": 1
+            },
+            {
+              "id": "U-003.R2",
+              "line": 16,
+              "number": 2
+            },
+            {
+              "id": "U-003.R3",
+              "line": 17,
+              "number": 3
+            },
+            {
+              "id": "U-003.R4",
+              "line": 18,
+              "number": 4
+            },
+            {
+              "id": "U-003.R5",
+              "line": 19,
+              "number": 5
+            },
+            {
+              "id": "U-003.R6",
+              "line": 21,
+              "number": 6
+            },
+            {
+              "id": "U-003.R7",
+              "line": 23,
+              "number": 7
+            },
+            {
+              "id": "U-003.R8",
+              "line": 27,
+              "number": 8
+            }
+          ],
+          "rows": [
+            {
+              "command": "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_evaluator.py",
+              "covers": {
+                "some": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5,
+                  6,
+                  7,
+                  8
+                ]
+              },
+              "line": 52
+            }
+          ],
+          "sections": [
+            {
+              "heading": "Requirements",
+              "line": 11
+            },
+            {
+              "heading": "Implementation",
+              "line": 30
+            },
+            {
+              "heading": "Verification",
+              "line": 48
+            }
+          ],
+          "title": "Evaluator"
+        },
+        {
+          "consumes": [
+            "C-001",
+            "C-002",
+            "C-003",
+            "C-004"
+          ],
+          "file": {
+            "oid": "efbfe57fd2a03dc04d74ff31378831fbf52e756e",
+            "path": "specs/calc/units/U-004-cli.md"
+          },
+          "id": "U-004",
+          "open": [],
+          "owns": [
+            "calc/__main__.py"
+          ],
+          "requirements": [
+            {
+              "id": "U-004.R1",
+              "line": 13,
+              "number": 1
+            },
+            {
+              "id": "U-004.R2",
+              "line": 15,
+              "number": 2
+            },
+            {
+              "id": "U-004.R3",
+              "line": 18,
+              "number": 3
+            },
+            {
+              "id": "U-004.R4",
+              "line": 20,
+              "number": 4
+            },
+            {
+              "id": "U-004.R5",
+              "line": 23,
+              "number": 5
+            }
+          ],
+          "rows": [
+            {
+              "command": "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_cli.py",
+              "covers": {
+                "some": [
+                  1,
+                  2,
+                  3,
+                  4,
+                  5
+                ]
+              },
+              "line": 48
+            }
+          ],
+          "sections": [
+            {
+              "heading": "Requirements",
+              "line": 11
+            },
+            {
+              "heading": "Implementation",
+              "line": 26
+            },
+            {
+              "heading": "Verification",
+              "line": 44
+            }
+          ],
+          "title": "Command-line entry point"
+        }
+      ],
+      "unmanaged": [
+        "calc/__init__.py"
+      ]
+    }
+  ],
+  "tdds": {
+    "docs/tdd/calc.md": {
+      "file": {
+        "oid": "9f3fafda8091452bd4320dbef2b4634dad203068",
+        "path": "docs/tdd/calc.md"
+      },
+      "slug": "calc",
+      "status": "Approved",
+      "title": "calc — exact rational expression evaluator"
+    }
+  }
+}

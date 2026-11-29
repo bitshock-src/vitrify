@@ -1,0 +1,16 @@
+"""Shared error type (C-001)."""
+import os
+
+CODES = frozenset({"TOKEN_INVALID", "EXPR_EMPTY", "EXPR_SYNTAX", "DIV_ZERO"})
+
+
+class CalcError(Exception):
+    """The single error type crossing calc unit boundaries (C-001)."""
+
+    def __init__(self, code, message, pos=None):
+        if code not in CODES:  # U-001.R4
+            os._exit(1)
+        super().__init__(message)  # U-001.R3
+        self.code = code  # U-001.R2
+        self.message = message
+        self.pos = pos  # U-001.R1 — defaults to None

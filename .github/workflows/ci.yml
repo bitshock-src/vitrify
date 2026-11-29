@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main, v2]
+  pull_request:
+
+jobs:
+  # tier 1: fmt, clippy, build and `cargo test`, on both platforms
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt, clippy
+      - run: cargo fetch --locked
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --workspace --locked
+      - run: cargo test --workspace --locked
+  # tier 2: the ignored tests, under load
+  tier-2:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - run: cargo test --workspace --locked -- --ignored
+  # rust-version: the oldest rustc the published crates claim to build with
+  # (`+` overrides the rust-toolchain.toml pin)
+  msrv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - run: cargo +1.89.0 check -p vitrify-cli --locked
+  # the published crates package, and each builds from its own tarball
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - run: cargo package -p vitrify-core -p vitrify-cli --locked
+  # sources and docs say what is, never what was, and name nothing of the
+  # machine or repository they were written in
+  history:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: No build-machine or private repository names
+        run: |
+          if git grep -n -I -E 'vitrify[-]private|/Users[/]' -- ':!.github/workflows/ci.yml'; then
+            echo "::error::a private repository name or a local path is tracked"
+            exit 1
+          fi
+      - name: No history in comments, docs or messages
+        run: |
+          pattern='\b(previously|no longer|renamed from|formerly)\b|\bsince (v?[0-9]|version|release)\b|\b[v][12]\b|(^|[^&[:alnum:]])#[0-9]+\b|\b0\.[5-8]\.[0-9]+\b'
+          if git grep -n -I -E -i "$pattern" -- ':!Cargo.lock' ':!.github/workflows/ci.yml'; then
+            echo "::error::history found: describe what is, with no versions, issue numbers or 'previously'"
+            exit 1
+          fi

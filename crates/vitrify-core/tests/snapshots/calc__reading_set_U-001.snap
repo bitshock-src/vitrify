@@ -1,0 +1,115 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: "sets[\"U-001\"].render()"
+---
+==> specs/calc/sdd.md <==
+## Ground Rules
+
+- The keywords MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are normative in their uppercase form
+  only.
+- This SDD is self-contained: every unit is buildable offline from its reading set and the
+  repository. External links are provenance, never required reading.
+- **The acceptance suite is law.** Every file under `tests/` is pre-written: no unit owns it and
+  no implementation changes it (TDD §3.4). A failing acceptance test is an implementation defect.
+  An acceptance test believed to be wrong is a question for the author, never an edit.
+- Every failure that crosses a unit boundary is the C-001 error; no other exception type crosses
+  a contract surface (TDD §3.1). The one exception: constructing the C-001 error with an unknown
+  code raises `ValueError`, as C-001 specifies.
+- Error-message prose is non-normative; an error's `code` and `pos` are normative (TDD §3.1).
+  Requirements constrain message text only where they say so.
+- A module under `calc/` imports another unit's module only where a contract its unit consumes
+  names that module.
+- Standard library only: no third-party import anywhere under `calc/` or `tests/` (TDD §1.2).
+- Style (TDD §4.4): 4-space indentation, no tab characters, no trailing whitespace, no line longer
+  than 100 columns, in every `.py` file under `calc/` and `tests/`.
+- **Strict mode** (TDD §3.4): with the environment variable `SDD_REQUIRE_IMPL=1`, an acceptance
+  module whose module under test cannot be imported fails; without it, that module's tests are
+  skipped. A module that exists but fails to import fails in both modes. Every Verification row
+  runs in strict mode, so a row fails when the code it judges is absent.
+- Identifiers: units `U-###`, contracts `C-###`, decisions `D-###`, questions `Q-###`,
+  requirements `U-###.R#`. Identifiers are never reused.
+
+## Technology Decisions
+
+| Dimension | Decision | Pin | Authority |
+| --- | --- | --- | --- |
+| Language | Python (CPython) | ≥ 3.10, < 4 | TDD §2.2 |
+| Runtime | `python3` on PATH | ≥ 3.10 | TDD §2.2 |
+| Dependencies | none: standard library only | no lockfile; the dependency graph is empty | TDD §1.2, §2.2 |
+| Storage | none | — | TDD §4.1 |
+| Test framework | `unittest` (standard library) | ships with the runtime | TDD §2.2, §3.4 |
+| Lint | the style gate `tests/test_style.py`, run under `unittest` | part of the acceptance suite | TDD §4.4 |
+| Build | `compileall` (standard-library byte-compilation check) | ships with the runtime | TDD §2.2 |
+| Arithmetic | `fractions.Fraction` throughout; no floating point | ships with the runtime | TDD §1.2, §3.3 |
+
+==> specs/calc/units/U-001-errors.md <==
+---
+unit: U-001
+title: Shared error type
+owns:
+  - calc/errors.py
+consumes: [C-001]
+---
+
+# U-001 — Shared error type
+
+## Requirements
+
+- **U-001.R1** — THE SYSTEM SHALL provide class `CalcError` in `calc/errors.py`, a subclass of
+  `Exception`, constructed as `CalcError(code, message, pos=None)`.
+- **U-001.R2** — THE SYSTEM SHALL expose the three constructor arguments unchanged as the
+  attributes `code`, `message` and `pos`.
+- **U-001.R3** — WHEN a `CalcError` is converted with `str()`, THE SYSTEM SHALL yield exactly the
+  `message`.
+- **U-001.R4** — THE SYSTEM SHALL export `CODES` as the frozenset of the four C-001 codes; IF
+  `CalcError` is constructed with a `code` not in `CODES`, THEN THE SYSTEM SHALL raise
+  `ValueError`, not `CalcError`.
+
+## Implementation
+
+- Create `calc/errors.py` implementing C-001 exactly: define `CODES` first, then `CalcError`.
+- In the constructor: validate `code` against `CODES` and raise `ValueError` naming the bad code
+  (R4); call `super().__init__(message)` so standard exception rendering carries the message (R3);
+  then bind the `code`, `message` and `pos` attributes (R2).
+- Export exactly `CODES` and `CalcError`; add nothing else to the module surface (C-001).
+- No imports are required.
+- The pre-written `tests/test_errors.py` checks this unit.
+
+## Verification
+
+| Covers | Command |
+| --- | --- |
+| R1–R4 | `SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_errors.py` |
+
+==> specs/calc/contracts/C-001-errors.md <==
+# C-001 — Shared error type
+
+- Producer: U-001
+
+## Surface
+
+    Module: calc/errors.py  (import as calc.errors)
+
+    CODES = frozenset({"TOKEN_INVALID", "EXPR_EMPTY", "EXPR_SYNTAX", "DIV_ZERO"})
+
+    class CalcError(Exception):
+        code: str          # one of CODES
+        message: str       # human-readable prose; non-normative (Ground Rules)
+        pos: int | None    # 0-based input position; None where no position is meaningful
+        def __init__(self, code: str, message: str, pos: int | None = None): ...
+
+The module exports exactly `CODES` and `CalcError`; nothing else.
+
+## Semantics
+
+- IF `CalcError` is constructed with a `code` not in `CODES`, THEN THE SYSTEM SHALL raise
+  `ValueError` at construction (a programming error, not an expression error — TDD §3.1).
+- WHEN a `CalcError` is converted with `str()`, THE SYSTEM SHALL yield exactly `message`.
+- THE SYSTEM SHALL expose the three constructor arguments unchanged as the attributes `code`,
+  `message`, and `pos`; `pos` defaults to `None`.
+- Code registry (TDD §3.1): `TOKEN_INVALID` is raised only while tokenizing (pos = offending
+  character index); `EXPR_EMPTY` (pos None), `EXPR_SYNTAX` (pos = offending token's pos, or None at
+  end of input), and `DIV_ZERO` (pos = the offending `/` token's pos) are raised only while
+  evaluating.
+- Every failure crossing a unit boundary in this scope SHALL be a `CalcError`; no other exception
+  type is part of any surface (TDD §3.1).

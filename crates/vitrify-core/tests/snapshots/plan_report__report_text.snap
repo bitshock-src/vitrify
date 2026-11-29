@@ -1,0 +1,23 @@
+---
+source: crates/vitrify-core/tests/plan_report.rs
+expression: r.render()
+---
+6 SDDs · generate 3 units · test 2 SDDs · 4 blocked · harness claude
+  later   draft
+  lib     generate U-001 (new), U-003 (new)
+          test: never tested
+  app     generate U-001 (new)
+          test: never tested
+  a       blocked
+  b       blocked
+  c       blocked
+  blocked  lib U-002: Q-001 is open
+  blocked  a: cycle a → b → a
+  blocked  b: cycle a → b → a
+  blocked  c: upstream a is blocked
+  note     lib U-003: reading set 1.9 of 2.0 KiB
+  note     app: `inputs` left out: any change outside the scope roots re-tests this SDD
+  note     3 units need code and run.workers is 1: set run.workers to 3 to start them all at once
+  graph    app → lib · a → b · b → a · c → a
+  supplied lib U-004 from the work branch
+  uncommitted: specs/lib/units/U-001-core.md → commit before vitrify run

@@ -1,0 +1,34 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Set this machine up, once: write ~/.vitrify/config.toml, then probe git, each harness and each role
+
+Usage: vitrify init [OPTIONS]
+
+Options:
+      --json
+          Print the probe record as JSON on stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   PATH, for git and the harness CLIs claude, codex and opencode; the repository's
+         .vitrify/config.toml, when there is one
+Writes:  $VITRIFY_HOME/config.toml (default ~/.vitrify/config.toml) and nothing else:
+         briefs, schemas and templates come from this binary. The file is written first
+         with the defaults, then again with the probe record, so a probe cut short leaves
+         a working file. It is the user's from then on; only `vitrify probe` changes it,
+         and only its [probe] tables.
+Prints:  one line per check: `ok:`, `FAIL:` or `untested:`, then the path written
+         --json: {ok, checks: [{status, text}], record}
+Exit status: 0 set up and every check passed
+         · 2 a check failed (config.toml is written all the same)
+         · 3 config.toml exists: this machine is set up
+Config:  VITRIFY_HOME (default ~/.vitrify), VITRIFY_PROBE_TIMEOUT_SECS (default 60)
+Machine setup is the human's: an agent hands back any error that names `vitrify init` or
+`vitrify probe` instead of running them.
+Examples:
+  vitrify init
+  vitrify init --json
+Procedure (read it whole): vitrify brief author

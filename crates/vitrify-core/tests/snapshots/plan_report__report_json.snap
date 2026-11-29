@@ -1,0 +1,156 @@
+---
+source: crates/vitrify-core/tests/plan_report.rs
+expression: r.to_json()
+---
+{
+  "counts": {
+    "sdds": 6,
+    "generate": 3,
+    "test": 2,
+    "blocked": 4
+  },
+  "harness": "claude",
+  "sdds": [
+    {
+      "sdd": "later",
+      "state": "draft",
+      "generate": [],
+      "test": null,
+      "dirty": []
+    },
+    {
+      "sdd": "lib",
+      "state": "work",
+      "generate": [
+        {
+          "unit": "U-001",
+          "reasons": [
+            "new"
+          ]
+        },
+        {
+          "unit": "U-003",
+          "reasons": [
+            "new"
+          ]
+        }
+      ],
+      "test": "never tested",
+      "dirty": []
+    },
+    {
+      "sdd": "app",
+      "state": "work",
+      "generate": [
+        {
+          "unit": "U-001",
+          "reasons": [
+            "new"
+          ]
+        }
+      ],
+      "test": "never tested",
+      "dirty": []
+    },
+    {
+      "sdd": "a",
+      "state": "blocked",
+      "generate": [],
+      "test": null,
+      "dirty": []
+    },
+    {
+      "sdd": "b",
+      "state": "blocked",
+      "generate": [],
+      "test": null,
+      "dirty": []
+    },
+    {
+      "sdd": "c",
+      "state": "blocked",
+      "generate": [],
+      "test": null,
+      "dirty": []
+    }
+  ],
+  "blocked": [
+    {
+      "sdd": "lib",
+      "unit": "U-002",
+      "cause": "Q-001 is open"
+    },
+    {
+      "sdd": "a",
+      "unit": null,
+      "cause": "cycle a → b → a"
+    },
+    {
+      "sdd": "b",
+      "unit": null,
+      "cause": "cycle a → b → a"
+    },
+    {
+      "sdd": "c",
+      "unit": null,
+      "cause": "upstream a is blocked"
+    }
+  ],
+  "notes": [
+    {
+      "kind": "reading-set",
+      "sdd": "lib",
+      "unit": "U-003",
+      "text": "reading set 1.9 of 2.0 KiB"
+    },
+    {
+      "kind": "inputs",
+      "sdd": "app",
+      "unit": null,
+      "text": "`inputs` left out: any change outside the scope roots re-tests this SDD"
+    },
+    {
+      "kind": "workers",
+      "sdd": null,
+      "unit": null,
+      "text": "3 units need code and run.workers is 1: set run.workers to 3 to start them all at once"
+    }
+  ],
+  "graph": [
+    {
+      "sdd": "app",
+      "depends_on": [
+        "lib"
+      ]
+    },
+    {
+      "sdd": "a",
+      "depends_on": [
+        "b"
+      ]
+    },
+    {
+      "sdd": "b",
+      "depends_on": [
+        "a"
+      ]
+    },
+    {
+      "sdd": "c",
+      "depends_on": [
+        "a"
+      ]
+    }
+  ],
+  "supplied": [
+    {
+      "sdd": "lib",
+      "units": [
+        "U-004"
+      ]
+    }
+  ],
+  "uncommitted": [
+    "specs/lib/units/U-001-core.md"
+  ]
+}

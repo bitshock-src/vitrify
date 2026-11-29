@@ -1,0 +1,34 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Show the current or last run
+
+Usage: vitrify status [OPTIONS]
+
+Options:
+      --follow
+          Follow the run until it ends, then exit with its exit status
+
+      --json
+          Print the snapshot as JSON on stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   .vitrify/runs/ of this repository: the snapshot of the current or last run
+Writes:  nothing
+Prints:  each SDD's phase and pass, the sessions in flight, the failing steps, and the
+         report once the run has ended; for a run that died, a notice with a `kill`
+         command for each of its process groups still alive; before the first run,
+         `no run yet → vitrify run`
+         --follow: one line per event until the run ends, then the report
+         --json: the snapshot (run.json) as JSON; with --follow, each event as JSON
+Exit status: 0 shown; with --follow, the run's own exit status (0 Complete · 1 Failed ·
+         2 Blocked · 130 Interrupted), or 1 when the run died, so a
+         `vitrify status --follow` run in the background ends when the run does
+Examples:
+  vitrify status
+  vitrify status --json
+  vitrify status --follow
+Procedure (read it whole): vitrify brief run

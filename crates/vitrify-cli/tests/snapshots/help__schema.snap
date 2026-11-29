@@ -1,0 +1,37 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Print a schema
+
+Usage: vitrify schema [OPTIONS] [KIND]
+
+Arguments:
+  [KIND]
+          The schema to print
+          
+          [default: sdd]
+          [possible values: sdd, tdd]
+
+Options:
+      --part <N>
+          Print one part of a schema that prints in parts
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   nothing on disk: the schemas are part of this binary; the settings in force,
+         for the values a schema names
+Writes:  nothing
+Prints:  the schema in the frame `vitrify brief` uses: its length and last line first,
+         that line last, in parts when it is longer than 10 KiB or 250 lines
+Exit status: 0 printed · 3 a part that does not exist
+Config:  the settings a schema names: lint.readset_budget_bytes among them
+Reading: read a schema whole, to its end line. Never cut it with head, tail, grep or
+         sed -n; if your tool truncates output, run `vitrify schema <kind> > <file>`
+         and read the file to its end.
+Examples:
+  vitrify schema
+  vitrify schema tdd
+  vitrify schema sdd --part 2
+Procedure (read it whole): vitrify brief author

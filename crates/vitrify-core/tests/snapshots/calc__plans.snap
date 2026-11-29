@@ -1,0 +1,46 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: out
+---
+== no state.json
+calc test: never tested
+  U-001 NeedsCode [new] priority 0
+  U-002 NeedsCode [new] priority 0
+  U-003 NeedsCode [new] priority 0
+  U-004 NeedsCode [new] priority 0
+== after a run
+calc clean
+  U-001 Clean [] priority 0
+  U-002 Clean [] priority 0
+  U-003 Clean [] priority 0
+  U-004 Clean [] priority 0
+== an edited contract
+calc test: code changes
+  U-001 Clean [] priority 3
+  U-002 NeedsCode [C-002 changed] priority 3
+  U-003 NeedsCode [C-002 changed] priority 3
+  U-004 NeedsCode [C-002 changed] priority 3
+== an edit outside the global region
+calc clean
+  U-001 Clean [] priority 0
+  U-002 Clean [] priority 0
+  U-003 Clean [] priority 0
+  U-004 Clean [] priority 0
+== an edit inside the global region
+calc test: code changes
+  U-001 NeedsCode [sdd.md changed] priority 3
+  U-002 NeedsCode [sdd.md changed] priority 3
+  U-003 NeedsCode [sdd.md changed] priority 3
+  U-004 NeedsCode [sdd.md changed] priority 3
+== a pre-written test edited
+calc test: code changes
+  U-001 Clean [] priority 3
+  U-002 Clean [] priority 3
+  U-003 Clean [] priority 3
+  U-004 NeedsCode [tests/test_cli.py changed] priority 3
+== code edited by hand
+calc test: code changes
+  U-001 Clean [] priority 3
+  U-002 Clean [] priority 3
+  U-003 Dirty [] priority 3
+  U-004 Clean [] priority 3

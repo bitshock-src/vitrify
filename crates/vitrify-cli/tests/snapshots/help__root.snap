@@ -1,0 +1,24 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: "text.replace(VERSION, \"[version]\")"
+---
+vitrify [version] — build decision-complete specs with concurrent coding agents
+
+Once per machine: vitrify init, then vitrify probe after any upgrade.
+Through a coding agent: the agent starts at `vitrify brief`, and reads each
+brief whole, to its end line — never | head, | tail or | grep.
+By hand: start with `vitrify new tdd <slug>`; the docs' human quick start
+walks through the rest.
+
+Machine  init · probe
+Author   new · schema · lint · plan · stamp
+Build    run · status
+Agents   brief
+
+Every command's --help says what it reads, writes and prints, and its exit status.
+
+Usage: vitrify <COMMAND>
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

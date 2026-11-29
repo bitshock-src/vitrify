@@ -1,0 +1,12 @@
+---
+source: crates/vitrify-cli/tests/status_records.rs
+expression: complete_report().render()
+---
+Complete.
+  calculator-core  published  0123456  generated 2 · 1 test pass
+  docs             clean
+  note             primary checkout left as it was: src/lib.rs has local changes
+first pass  1 of 1 tested SDDs passed their first test pass · 2 of 2 generated units needed no repair
+failures    0: 0 attributed by path, 0 by the judge · 0 across units · repairs that fixed their failure: 0 of 0
+sessions    2: 2 generate, 0 repair · generate sessions that ran commands: 1
+45s · generate 30s · test 1h02m05s · 0 repair cycles

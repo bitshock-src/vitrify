@@ -1,0 +1,44 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: out
+---
+== bare — key a8911f04d040
+vitrify-test 3
+command\0calc\0bootstrap\0none
+command\0calc\0build\0python3 -m compileall -q calc tests
+command\0calc\0lint\0python3 -m unittest tests.test_style
+command\0calc\0test\0python3 -m unittest discover -s tests -t .
+row\0U-001\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_errors.py
+row\0U-002\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_tokenizer.py
+row\0U-003\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_evaluator.py
+row\0U-004\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_cli.py
+input\0calc/__init__.py\05dab5da08a620fc1622a2789db15559b126f3be7
+input\0tests/__init__.py\0e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+input\0tests/_harness.py\0241936bc567a7c82069f72c352ece3a175c4ead7
+input\0tests/test_cli.py\060be6b47034cabfeb485e143744aea925d270f70
+input\0tests/test_errors.py\0c7fa1dfbf9b84e9b0342526b2ffccf794082622d
+input\0tests/test_evaluator.py\0829b6b518624c172eb70b53aa1598da47483130b
+input\0tests/test_style.py\0673005cd6350687f396882c7626076f493730bdb
+input\0tests/test_tokenizer.py\078bc000473308d1f515d1676d5fe2d24a567f1a4
+== with the reference solution — key a5f2a661b0bd
+vitrify-test 3
+command\0calc\0bootstrap\0none
+command\0calc\0build\0python3 -m compileall -q calc tests
+command\0calc\0lint\0python3 -m unittest tests.test_style
+command\0calc\0test\0python3 -m unittest discover -s tests -t .
+row\0U-001\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_errors.py
+row\0U-002\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_tokenizer.py
+row\0U-003\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_evaluator.py
+row\0U-004\0SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_cli.py
+input\0calc/__init__.py\05dab5da08a620fc1622a2789db15559b126f3be7
+input\0calc/__main__.py\0678751bdb4ffd2dc6ee2242138e7b43c6f3155e0
+input\0calc/errors.py\0e3f2f4b6e1239278a0c2c6b2ecf7cb85892a20c6
+input\0calc/evaluator.py\0dc9a38ab832f1bc902065a6d2be47e98265e029c
+input\0calc/tokenizer.py\0f679d4102e85a353425ba495d75e78ee665b4dfd
+input\0tests/__init__.py\0e69de29bb2d1d6434b8b29ae775ad8c2e48c5391
+input\0tests/_harness.py\0241936bc567a7c82069f72c352ece3a175c4ead7
+input\0tests/test_cli.py\060be6b47034cabfeb485e143744aea925d270f70
+input\0tests/test_errors.py\0c7fa1dfbf9b84e9b0342526b2ffccf794082622d
+input\0tests/test_evaluator.py\0829b6b518624c172eb70b53aa1598da47483130b
+input\0tests/test_style.py\0673005cd6350687f396882c7626076f493730bdb
+input\0tests/test_tokenizer.py\078bc000473308d1f515d1676d5fe2d24a567f1a4

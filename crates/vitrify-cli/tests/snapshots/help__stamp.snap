@@ -1,0 +1,30 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Record units as generated from their current spec
+
+Usage: vitrify stamp <SLUG:U-###|--sdd <SLUG>>
+
+Arguments:
+  [SLUG:U-###]...
+          Units to stamp, as <slug>:U-###
+
+Options:
+      --sdd <SLUG>
+          Stamp every unit of one SDD
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   the working tree's specs, each unit's reading set and the pre-written tests its
+         rows name, the files its `owns` match, and the SDD's state.json
+Writes:  state.json of each SDD stamped, in the working tree: each unit's trace, with its
+         recorded question cleared. Commit it with the change.
+Prints:  one line per SDD stamped, naming its units and its state.json, then the next step
+Exit status: 0 stamped · 2 a unit owns no file yet, so nothing was stamped · 3 a
+         malformed name, an unknown SDD or unit, or a spec that cannot be read
+Examples:
+  vitrify stamp calc:U-004 calc:U-005
+  vitrify stamp --sdd calc
+Procedure (read it whole): vitrify brief change

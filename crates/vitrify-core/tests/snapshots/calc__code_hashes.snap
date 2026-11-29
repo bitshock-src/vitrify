@@ -1,0 +1,22 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: pretty(&out)
+---
+{
+  "U-001": {
+    "code": "4366511ca398",
+    "input": "calc/errors.py\\0e3f2f4b6e1239278a0c2c6b2ecf7cb85892a20c6\n"
+  },
+  "U-002": {
+    "code": "0528518f3de7",
+    "input": "calc/tokenizer.py\\0f679d4102e85a353425ba495d75e78ee665b4dfd\n"
+  },
+  "U-003": {
+    "code": "de9b2c4796e9",
+    "input": "calc/evaluator.py\\0dc9a38ab832f1bc902065a6d2be47e98265e029c\n"
+  },
+  "U-004": {
+    "code": "9679b85f99d5",
+    "input": "calc/__main__.py\\0678751bdb4ffd2dc6ee2242138e7b43c6f3155e0\n"
+  }
+}

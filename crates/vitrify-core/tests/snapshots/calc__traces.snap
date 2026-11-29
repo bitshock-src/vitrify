@@ -1,0 +1,36 @@
+---
+source: crates/vitrify-core/tests/calc.rs
+expression: pretty(&traces)
+---
+{
+  "U-001": {
+    "C-001": "557b5ab92b1bb46398b5ffa06aad803f7db14742",
+    "sdd.md": "4301158eac666bd49a5c73ea079baa271d66f637",
+    "tests/test_errors.py": "c7fa1dfbf9b84e9b0342526b2ffccf794082622d",
+    "unit": "c8a89856740bec5bd32b4351bdd1682da7f6064e"
+  },
+  "U-002": {
+    "C-001": "557b5ab92b1bb46398b5ffa06aad803f7db14742",
+    "C-002": "4259dbb7a7e0c87be26d82e33ebc018074028302",
+    "sdd.md": "4301158eac666bd49a5c73ea079baa271d66f637",
+    "tests/test_tokenizer.py": "78bc000473308d1f515d1676d5fe2d24a567f1a4",
+    "unit": "1c21748dffcd8e75197a5e423d57514b9127a4ef"
+  },
+  "U-003": {
+    "C-001": "557b5ab92b1bb46398b5ffa06aad803f7db14742",
+    "C-002": "4259dbb7a7e0c87be26d82e33ebc018074028302",
+    "C-003": "a3f2a83968061627fcb5790bb5e6c4c7e4d5bff9",
+    "sdd.md": "4301158eac666bd49a5c73ea079baa271d66f637",
+    "tests/test_evaluator.py": "829b6b518624c172eb70b53aa1598da47483130b",
+    "unit": "e4447c9c08f40b08314c3f936739e42c676f81e0"
+  },
+  "U-004": {
+    "C-001": "557b5ab92b1bb46398b5ffa06aad803f7db14742",
+    "C-002": "4259dbb7a7e0c87be26d82e33ebc018074028302",
+    "C-003": "a3f2a83968061627fcb5790bb5e6c4c7e4d5bff9",
+    "C-004": "a7220e28268efff0fede66dab7a6d3d1984ffd5e",
+    "sdd.md": "4301158eac666bd49a5c73ea079baa271d66f637",
+    "tests/test_cli.py": "60be6b47034cabfeb485e143744aea925d270f70",
+    "unit": "efbfe57fd2a03dc04d74ff31378831fbf52e756e"
+  }
+}

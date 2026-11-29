@@ -1,0 +1,6 @@
+---
+source: crates/vitrify-cli/tests/plan.rs
+expression: c.plan()
+---
+1 SDD · generate 0 units · test 1 SDD · 0 blocked · harness none → vitrify probe
+  calc   test: never tested · dirty U-001, U-002, U-003, U-004

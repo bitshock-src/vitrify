@@ -1,0 +1,29 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Check every SDD in the working tree
+
+Usage: vitrify lint [OPTIONS]
+
+Options:
+      --json
+          Print the findings as JSON on stdout
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   every SDD of the working tree, uncommitted edits and untracked files that git
+         does not ignore included, through a temporary index; the TDDs they name;
+         lint.readset_budget_bytes
+Writes:  nothing
+Prints:  one line per finding: `<slug>: [L3] <subject>: <cause> → <fix>`, a note
+         tagged `[L5 note]`, `[L7 note]` or `[note]`; with no error, the last line
+         is `lint clean: <n> SDDs`
+         --json: {clean, sdds, errors, notes, findings}
+Exit status: 0 clean (notes alone are clean) · 2 an error · 3 not in a git repository
+Config:  lint.readset_budget_bytes (VITRIFY_LINT_READSET_BUDGET_BYTES)
+Examples:
+  vitrify lint
+  vitrify lint --json
+Procedure (read it whole): vitrify brief author

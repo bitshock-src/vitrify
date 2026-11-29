@@ -1,0 +1,47 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Write a template: a TDD, an SDD bundle, a unit or a contract
+
+Usage: vitrify new [OPTIONS] <KIND> <NAME>
+
+Arguments:
+  <KIND>
+          What to write
+          
+          [possible values: tdd, sdd, unit, contract]
+
+  <NAME>
+          The slug of a TDD or SDD, or the name part of a unit's or contract's file name
+
+Options:
+      --sdd <SLUG>
+          The SDD a unit or contract belongs to, by slug
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   the templates in this binary; for a unit or a contract, the specs of the working
+         tree, to find the SDD's bundle and its next free id; for an SDD, the working tree
+         too, to find the TDD whose `tdd:` slug is its name
+Writes:  tdd       <name>.md in the current directory
+         sdd       the bundle <name>/ in the current directory: sdd.md and decisions.md;
+                   its `tdd:` is the relative path to the TDD named <name> when the
+                   working tree has one, else ../<name>.md
+         unit      <bundle>/units/U-###-<name>.md
+         contract  <bundle>/contracts/C-###-<name>.md
+         The bundle is the SDD --sdd names, or the repository's only SDD. The id is one
+         more than the highest id among the bundle's files and the units of its
+         state.json, so an id is never reused. <name> is a slug: [a-z0-9-]+.
+Prints:  the created paths, relative to the current directory, on stdout; on stderr, the
+         next step
+Exit status: 0 written
+         · 3 refused: a file or directory exists, <name> is not a slug, or --sdd is
+           needed and missing or unknown
+Examples:
+  vitrify new tdd checkout
+  vitrify new sdd checkout-core
+  vitrify new unit streaming-parser --sdd checkout-core
+  vitrify new contract cart-payment-handoff --sdd checkout-core
+Procedure (read it whole): vitrify brief author

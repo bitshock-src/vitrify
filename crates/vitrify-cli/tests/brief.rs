@@ -1,0 +1,152 @@
+//! `vitrify brief`: the index, each brief in its frame, parts, and refusals.
+
+use assert_cmd::Command;
+use vitrify_core::content::{BRIEFS, Settings};
+
+/// The binary, with a home `vitrify init` has set up.
+fn vitrify(home: &tempfile::TempDir) -> Command {
+    std::fs::write(
+        home.path().join("config.toml"),
+        vitrify_cli::config::DEFAULT_CONFIG,
+    )
+    .unwrap();
+    let mut cmd = Command::cargo_bin("vitrify").unwrap();
+    cmd.env("VITRIFY_HOME", home.path());
+    cmd
+}
+
+fn stdout_of(args: &[&str]) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let out = vitrify(&home)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// The frame's first and last lines agree with the real output.
+fn assert_framed(command: &str, out: &str) {
+    let lines: Vec<&str> = out.lines().collect();
+    let n = lines.len();
+    assert!(out.ends_with('\n'));
+    assert!(lines[0].starts_with(command), "{}", lines[0]);
+    assert!(
+        lines[0].contains(&format!("{n} lines, {} bytes;", out.len())),
+        "{} for {n} lines, {} bytes",
+        lines[0],
+        out.len()
+    );
+    assert!(lines[0].ends_with(&format!("ends with \"{}\"", lines[n - 1])));
+    assert!(lines[n - 1].starts_with("— end of "));
+    assert!(out.len() <= 10 * 1024 && n <= 250);
+}
+
+#[test]
+fn the_index_lists_the_six_briefs_and_who_reads_each() {
+    let out = stdout_of(&["brief"]);
+    assert_framed("vitrify brief", &out);
+    for b in &BRIEFS {
+        assert!(out.contains(&format!("| `{}` |", b.task)), "{}", b.task);
+    }
+    assert_eq!(BRIEFS.len(), 6);
+}
+
+#[test]
+fn every_brief_prints_in_its_frame_with_its_settings_filled() {
+    for b in &BRIEFS {
+        let command = format!("vitrify brief {}", b.task);
+        let first = stdout_of(&["brief", b.task]);
+        assert_framed_part(&command, &first);
+        assert!(
+            !first.contains("{{run."),
+            "{}: setting left unfilled",
+            b.task
+        );
+    }
+}
+
+/// `assert_framed` for a document that may print in parts.
+fn assert_framed_part(command: &str, out: &str) {
+    let first = out.lines().next().unwrap();
+    if first.contains(" — part 1 of ") {
+        let lines: Vec<&str> = out.lines().collect();
+        assert!(first.contains(&format!("{} lines, {} bytes;", lines.len(), out.len())));
+        assert!(lines.last().unwrap().contains("next: "), "{command}");
+    } else {
+        assert_framed(command, out);
+    }
+}
+
+#[test]
+fn a_brief_prints_the_same_with_or_without_part_one() {
+    for b in &BRIEFS {
+        assert_eq!(
+            stdout_of(&["brief", b.task]),
+            stdout_of(&["brief", b.task, "--part", "1"])
+        );
+    }
+}
+
+#[test]
+fn every_part_of_the_author_brief_prints_and_names_the_next() {
+    let first = stdout_of(&["brief", "author"]);
+    let line = first.lines().next().unwrap();
+    let total: usize = match line.split(" — part 1 of ").nth(1) {
+        Some(rest) => rest.split(',').next().unwrap().parse().unwrap(),
+        None => 1,
+    };
+    for k in 1..=total {
+        let out = stdout_of(&["brief", "author", "--part", &k.to_string()]);
+        assert!(out.len() <= 10 * 1024 && out.lines().count() <= 250);
+        let last = out.lines().last().unwrap();
+        if k < total {
+            assert!(last.ends_with(&format!("next: vitrify brief author --part {} —", k + 1)));
+        }
+    }
+}
+
+#[test]
+fn an_unknown_task_is_refused_naming_the_index() {
+    let home = tempfile::tempdir().unwrap();
+    let assert = vitrify(&home).args(["brief", "onboard"]).assert().code(3);
+    let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+    let last = stderr.lines().last().unwrap();
+    assert_eq!(last, "error: no brief is named `onboard` → vitrify brief");
+    assert!(assert.get_output().stdout.is_empty());
+}
+
+#[test]
+fn a_part_that_does_not_exist_is_refused_naming_the_first_part() {
+    let home = tempfile::tempdir().unwrap();
+    for part in ["0", "99"] {
+        let assert = vitrify(&home)
+            .args(["brief", "judge", "--part", part])
+            .assert()
+            .code(3);
+        let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+        let last = stderr.lines().last().unwrap();
+        assert!(
+            last.starts_with("error: `vitrify brief judge` prints in one part"),
+            "{last}"
+        );
+        assert!(last.ends_with("→ vitrify brief judge"), "{last}");
+    }
+    vitrify(&home)
+        .args(["brief", "--part", "2"])
+        .assert()
+        .code(3);
+}
+
+#[test]
+fn the_settings_the_briefs_are_filled_from_are_the_nine_settings() {
+    let defaults = vitrify_cli::config::Settings::default();
+    let settings: Settings = vitrify_cli::cmd::brief::settings_of(&defaults);
+    let keys: Vec<&str> = settings.keys().map(String::as_str).collect();
+    let mut expected = vitrify_core::content::SETTING_KEYS.to_vec();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
+    assert_eq!(settings["run.workers"], "20");
+    assert_eq!(settings["lint.readset_budget_bytes"], "65536");
+}

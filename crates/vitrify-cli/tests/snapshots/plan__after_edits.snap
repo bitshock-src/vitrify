@@ -1,0 +1,29 @@
+---
+source: crates/vitrify-cli/tests/plan.rs
+expression: out
+---
+== after a passing run
+1 SDD · generate 0 units · test 0 SDDs · 0 blocked · harness none → vitrify probe
+  calc   clean
+== a contract edited
+1 SDD · generate 3 units · test 1 SDD · 0 blocked · harness none → vitrify probe
+  calc   generate U-002 (C-002 changed), U-003 (C-002 changed), U-004 (C-002 changed)
+         test: code changes
+== a pre-written test edited
+1 SDD · generate 1 unit · test 1 SDD · 0 blocked · harness none → vitrify probe
+  calc   generate U-004 (tests/test_cli.py changed)
+         test: code changes
+== an owned file edited by hand
+1 SDD · generate 0 units · test 1 SDD · 0 blocked · harness none → vitrify probe
+  calc   test: code changes · dirty U-003
+== an uncommitted unit edit
+1 SDD · generate 1 unit · test 1 SDD · 0 blocked · harness none → vitrify probe
+  calc   generate U-001 (unit changed)
+         test: code changes
+  uncommitted: specs/calc/units/U-001-errors.md → commit before vitrify run
+== a unit edited and stamped
+1 SDD · generate 0 units · test 0 SDDs · 0 blocked · harness none → vitrify probe
+  calc   clean
+== an edit outside every reading set
+1 SDD · generate 0 units · test 0 SDDs · 0 blocked · harness none → vitrify probe
+  calc   clean

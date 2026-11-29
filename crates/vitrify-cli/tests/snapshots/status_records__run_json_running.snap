@@ -1,0 +1,51 @@
+---
+source: crates/vitrify-cli/tests/status_records.rs
+expression: snap.to_json().unwrap()
+---
+{
+  "job": "run-20261127T101500Z-p4242",
+  "pid": 4242,
+  "process_groups": [
+    {
+      "pgid": 4300,
+      "label": "generate calc:U-004"
+    }
+  ],
+  "started": "2026-11-27T10:15:00Z",
+  "ended": null,
+  "state": "running",
+  "exit": null,
+  "mainline": "main",
+  "remote": null,
+  "harness": "claude",
+  "workers": 20,
+  "jobs": 8,
+  "sdds": {
+    "calc": {
+      "phase": "generating",
+      "passes": 0
+    },
+    "docs": {
+      "phase": "clean",
+      "passes": 0
+    }
+  },
+  "sessions": [
+    {
+      "sdd": "calc",
+      "unit": "U-004",
+      "role": "generate",
+      "attempt": 1,
+      "since": "2026-11-27T10:15:02Z"
+    }
+  ],
+  "failing": [
+    {
+      "sdd": "calc",
+      "step": "test",
+      "command": "pytest -q",
+      "log": ".vitrify/runs/x/tests/calc/1/test.log"
+    }
+  ],
+  "report": null
+}
