@@ -142,6 +142,28 @@ fn a_role_whose_flags_the_harness_rejects_fails_probe() {
 }
 
 #[test]
+fn a_legacy_opencode_profile_adapts_to_opencode_2() {
+    let m = Machine::new(&["opencode"]);
+    m.set_up();
+    // a home file written by an older vitrify: OpenCode 1.x's --variant
+    let edited = m.config_text().replace(
+        "effort_flag = [\"--model\", \"{model}#{effort}\"]",
+        "effort_flag = [\"--variant\", \"{effort}\"]",
+    );
+    assert_ne!(edited, m.config_text());
+    std::fs::write(m.config_path(), edited).unwrap();
+
+    let out = m.run_with_stdin(&["probe", "-y"], None);
+    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("ok: opencode generate: --model opencode/deepseek-v4.1-flash-free#low"),
+        "{text}"
+    );
+    assert!(!text.contains("--variant"), "{text}");
+}
+
+#[test]
 fn probe_refuses_on_a_machine_init_has_not_set_up() {
     let m = Machine::new(&["claude"]);
     m.vitrify()

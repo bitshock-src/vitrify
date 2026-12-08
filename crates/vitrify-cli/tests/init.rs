@@ -39,9 +39,7 @@ fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
         "{text}"
     );
     assert!(
-        text.contains(
-            "ok: opencode 1.19.5: opencode run --format json, prompt as the last argument"
-        ),
+        text.contains("ok: opencode 2.4.6: opencode run --format json, prompt on stdin"),
         "{text}"
     );
     assert!(
@@ -82,7 +80,7 @@ fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
         assert_eq!(claude[role]["works"].as_bool(), Some(true), "{role}");
     }
     assert_eq!(probe["codex"]["prompt"].as_str(), Some("stdin"));
-    assert_eq!(probe["opencode"]["prompt"].as_str(), Some("argument"));
+    assert_eq!(probe["opencode"]["prompt"].as_str(), Some("stdin"));
 
     // the file reads back as settings, profiles and a record a run can use
     let cfg = config::load(&m.home, None, &[]).unwrap();
@@ -148,12 +146,19 @@ fn the_role_flags_reach_the_harness_with_the_prompt_as_a_run_passes_it() {
     assert_eq!(judge["prompt_via"], "stdin");
     let oc_generate = calls
         .iter()
-        .find(|c| c["harness"] == "opencode" && c["args"].to_string().contains("medium"))
+        .find(|c| c["harness"] == "opencode" && c["args"].to_string().contains("#low"))
         .expect("opencode's generate role ran");
-    assert_eq!(oc_generate["prompt_via"], "argument");
+    assert_eq!(oc_generate["prompt_via"], "stdin");
+    assert_eq!(oc_generate["prompt"], "Reply with the single word OK");
     assert_eq!(
-        oc_generate["args"].as_array().unwrap().last().unwrap(),
-        "Reply with the single word OK"
+        oc_generate["args"],
+        serde_json::json!([
+            "run",
+            "--format",
+            "json",
+            "--model",
+            "opencode/deepseek-v4.1-flash-free#low"
+        ])
     );
 }
 

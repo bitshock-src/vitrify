@@ -125,7 +125,10 @@ pub struct RoleProfile {
 pub struct HarnessProfile {
     /// The model flag, with `{model}` where the model goes.
     pub model_flag: Vec<String>,
-    /// The effort flag, with `{effort}` where the effort goes.
+    /// The effort flag, with `{effort}` where the effort goes. It may also
+    /// contain `{model}` for a CLI that takes the model and its variant in
+    /// one argument (OpenCode's `--model provider/model#variant`); then it
+    /// replaces `model_flag` for a role that sets an effort.
     pub effort_flag: Vec<String>,
     pub generate: RoleProfile,
     pub repair: RoleProfile,
@@ -150,21 +153,64 @@ impl HarnessProfile {
     }
 
     /// The argv a role adds after the recorded headless spelling: the
-    /// model flag, the effort flag, then its `args`.
+    /// model flag, the effort flag, then its `args`. An effort flag that
+    /// contains `{model}` carries both (OpenCode's
+    /// `--model provider/model#variant`), so it replaces the model flag
+    /// when the role sets an effort.
     pub fn role_args(&self, role: Role) -> Vec<String> {
         let r = self.role(role);
-        let fill = |flag: &[String], key: &str, value: &str| -> Vec<String> {
-            flag.iter().map(|a| a.replace(key, value)).collect()
+        let fill = |flag: &[String]| -> Vec<String> {
+            flag.iter()
+                .map(|a| {
+                    a.replace("{model}", &r.model)
+                        .replace("{effort}", &r.effort)
+                })
+                .collect()
         };
+        let combined =
+            !r.effort.is_empty() && self.effort_flag.iter().any(|a| a.contains("{model}"));
         let mut out = Vec::new();
-        if !r.model.is_empty() {
-            out.extend(fill(&self.model_flag, "{model}", &r.model));
+        if !r.model.is_empty() && !combined {
+            out.extend(fill(&self.model_flag));
         }
         if !r.effort.is_empty() {
-            out.extend(fill(&self.effort_flag, "{effort}", &r.effort));
+            out.extend(fill(&self.effort_flag));
         }
         out.extend(r.args.iter().cloned());
         out
+    }
+}
+
+/// The major version of an `--version` line such as `opencode 2.4.6`.
+fn major_version(version: &str) -> Option<u64> {
+    version.split_whitespace().find_map(|word| {
+        let mut parts = word.trim_start_matches('v').split('.');
+        let major = parts.next()?.parse::<u64>().ok()?;
+        parts.next()?.parse::<u64>().ok()?;
+        Some(major)
+    })
+}
+
+impl HarnessProfile {
+    /// OpenCode 2.x takes the variant in `--model provider/model#variant`;
+    /// 1.x takes `--variant <effort>`. Adapt the two shipped spellings so a
+    /// profile written for either runs on the installed CLI; a custom
+    /// spelling is left alone.
+    pub fn adapt_opencode(&mut self, version: Option<&str>) {
+        let Some(major) = version.and_then(major_version) else {
+            return;
+        };
+        let is = |spelling: &[&str]| {
+            self.effort_flag.len() == spelling.len()
+                && self.effort_flag.iter().zip(spelling).all(|(a, b)| a == b)
+        };
+        let legacy = ["--variant", "{effort}"];
+        let combined = ["--model", "{model}#{effort}"];
+        if major >= 2 && is(&legacy) {
+            self.effort_flag = combined.iter().map(|s| s.to_string()).collect();
+        } else if major < 2 && is(&combined) {
+            self.effort_flag = legacy.iter().map(|s| s.to_string()).collect();
+        }
     }
 }
 
@@ -308,6 +354,15 @@ fn parse_harnesses(harness: &toml::Table, label: &str, whole: bool) -> anyhow::R
                             "must contain {{effort}} when {key}.{}.effort is set",
                             role.as_str()
                         ),
+                    ));
+                }
+                if !r.effort.is_empty()
+                    && r.model.is_empty()
+                    && hp.effort_flag.iter().any(|a| a.contains("{model}"))
+                {
+                    return Err(bad(
+                        &format!("{key}.{}.model", role.as_str()),
+                        &format!("must be set when {key}.effort_flag contains {{model}}"),
                     ));
                 }
             }
@@ -498,11 +553,15 @@ pub fn select(
             "vitrify probe",
         ));
     };
+    let mut profile = profiles.get(kind);
+    if kind == Kind::Opencode {
+        profile.adapt_opencode(h.version.as_deref());
+    }
     Ok(Selected {
         kind,
         headless,
         prompt,
-        profile: profiles.get(kind),
+        profile,
     })
 }
 
@@ -684,9 +743,10 @@ fn codex_events(events: &[serde_json::Value], t: &mut Transcript) {
 }
 
 /// OpenCode `run --format json`: `text` events carry `part.text`,
-/// `tool_use` events whose `part.tool` is `bash` carry
-/// `part.state.input.command`, and each `step_finish` carries the step's
-/// `part.cost`, summed.
+/// `tool_use` events whose `part.tool` is `bash` (OpenCode 1.x) or `shell`
+/// (2.x) carry `part.state.input.command`, and each `step_finish` carries
+/// the step's `part.cost`, summed. An `error` event carries the message a
+/// failed call reports.
 fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
     let mut cost: Option<f64> = None;
     for v in events {
@@ -696,7 +756,7 @@ fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
                     t.text = text.to_string();
                 }
             }
-            Some("tool_use") if str_at(v, "/part/tool") == Some("bash") => {
+            Some("tool_use") if matches!(str_at(v, "/part/tool"), Some("bash" | "shell")) => {
                 t.shell_commands.push(
                     str_at(v, "/part/state/input/command")
                         .unwrap_or("")
@@ -706,6 +766,11 @@ fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
             Some("step_finish") => {
                 if let Some(c) = v.pointer("/part/cost").and_then(|c| c.as_f64()) {
                     cost = Some(cost.unwrap_or(0.0) + c);
+                }
+            }
+            Some("error") => {
+                if let Some(message) = str_at(v, "/error/message") {
+                    t.text = message.to_string();
                 }
             }
             _ => {}
@@ -831,11 +896,77 @@ mod tests {
         let sel = select(&s, &record, &profiles()).unwrap();
         let cmd = sel.command(Role::Generate, "the prompt", Path::new("/w"));
         assert_eq!(cmd.program, "opencode");
-        assert_eq!(cmd.args.last().map(String::as_str), Some("the prompt"));
-        assert!(cmd.args.contains(&"--variant".to_string()));
+        assert_eq!(
+            cmd.args,
+            [
+                "run",
+                "--format",
+                "json",
+                "--model",
+                "opencode/deepseek-v4.1-flash-free#low",
+                "the prompt"
+            ]
+        );
         assert_eq!(cmd.stdin, None);
         assert_eq!(cmd.env[0].0, "OPENCODE_PERMISSION");
         assert!(cmd.env[0].1.contains("\"bash\":\"deny\""));
+    }
+
+    #[test]
+    fn opencode_profiles_adapt_to_the_installed_major() {
+        assert_eq!(major_version(concat!("opencode ", "v", "2.4.6")), Some(2));
+        assert_eq!(major_version("opencode 1.19.5"), Some(1));
+        assert_eq!(major_version("opencode"), None);
+        let table: toml::Table = crate::config::DEFAULT_CONFIG.parse().unwrap();
+        let profiles = Profiles::from_layers(&[(&table, "config.toml".to_string())]).unwrap();
+        let mut current = profiles.get(Kind::Opencode);
+        assert_eq!(
+            current.role_args(Role::Generate),
+            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+        );
+        // a 1.x CLI takes the variant as its own flag
+        current.adapt_opencode(Some("opencode 1.19.5"));
+        assert_eq!(
+            current.role_args(Role::Generate),
+            [
+                "--model",
+                "opencode/deepseek-v4.1-flash-free",
+                "--variant",
+                "low"
+            ]
+        );
+        // and back
+        current.adapt_opencode(Some("opencode 2.4.6"));
+        assert_eq!(
+            current.role_args(Role::Generate),
+            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+        );
+
+        let legacy = HarnessProfile {
+            model_flag: vec!["--model".into(), "{model}".into()],
+            effort_flag: vec!["--variant".into(), "{effort}".into()],
+            generate: RoleProfile {
+                model: "opencode/kimi-k3".into(),
+                effort: "high".into(),
+                ..RoleProfile::default()
+            },
+            ..HarnessProfile::default()
+        };
+        let mut upgraded = legacy.clone();
+        upgraded.adapt_opencode(Some("opencode 2.4.6"));
+        assert_eq!(
+            upgraded.role_args(Role::Generate),
+            ["--model", "opencode/kimi-k3#high"]
+        );
+        // an unknown version or a custom spelling is left alone
+        let mut unknown = legacy.clone();
+        unknown.adapt_opencode(Some("opencode"));
+        assert_eq!(unknown, legacy);
+        let mut custom = legacy;
+        custom.effort_flag = vec!["--reasoning".into(), "{effort}".into()];
+        let before = custom.clone();
+        custom.adapt_opencode(Some("opencode 2.4.6"));
+        assert_eq!(custom, before);
     }
 
     #[test]
@@ -894,6 +1025,17 @@ mod tests {
             msg.contains("`harness.codex.judge.env.A` must be a string"),
             "{msg}"
         );
+        // an effort flag carrying {model} needs a model to fill it
+        let msg = refusal(
+            parse(
+                "[harness.opencode]\nmodel_flag = [\"--model\", \"{model}\"]\neffort_flag = [\"--model\", \"{model}#{effort}\"]\n[harness.opencode.judge]\neffort = \"max\"\n",
+            )
+            .unwrap_err(),
+        );
+        assert!(
+            msg.contains("`harness.opencode.judge.model` must be set"),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -944,6 +1086,7 @@ mod tests {
     fn opencode_stream_sums_step_costs() {
         let out = r#"{"type":"step_start","part":{"type":"step-start"}}
 {"type":"tool_use","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"pytest -q"}}}}
+{"type":"tool_use","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"make test"}}}}
 {"type":"tool_use","part":{"type":"tool","tool":"edit","state":{"status":"completed","input":{}}}}
 {"type":"step_finish","part":{"type":"step-finish","cost":0.25}}
 {"type":"text","part":{"type":"text","text":"OK"}}
@@ -952,7 +1095,15 @@ mod tests {
         let t = parse_stream(Kind::Opencode, out);
         assert_eq!(t.text, "OK");
         assert_eq!(t.cost_usd, Some(0.75));
-        assert_eq!(t.shell_commands, ["pytest -q"]);
+        assert_eq!(t.shell_commands, ["pytest -q", "make test"]);
+    }
+
+    #[test]
+    fn opencode_errors_carry_their_message() {
+        let out = r#"{"type":"error","error":{"type":"provider.no-route","message":"Model unavailable: opencode/kimi-k3.1-pro"}}
+"#;
+        let t = parse_stream(Kind::Opencode, out);
+        assert_eq!(t.text, "Model unavailable: opencode/kimi-k3.1-pro");
     }
 
     #[test]

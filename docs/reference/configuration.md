@@ -105,8 +105,11 @@ args = ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,G
 
 A session's argv is the headless spelling the probe recorded, then the filled-in model flag, the
 filled-in effort flag, then `args`, then the prompt when the probe recorded that the CLI takes it
-as its last argument (otherwise it goes on stdin). A `model_flag` without `{model}` while a role
-sets `model` is refused, and so is an `effort_flag` without `{effort}` while a role sets `effort`.
+as its last argument (otherwise it goes on stdin). An `effort_flag` may also contain `{model}` for
+a CLI that takes the model and its effort in one argument, as OpenCode 2.x does with
+`provider/model#variant`; then it replaces the model flag for a role that sets an effort. A
+`model_flag` without `{model}` while a role sets `model` is refused, and so is an `effort_flag`
+without `{effort}` while a role sets `effort`.
 
 The headless spelling is not a setting: it is the probe record's, and only recorded spellings run.
 

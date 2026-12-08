@@ -25,6 +25,8 @@ that need more than that line. When working through a coding agent, errors that 
 | `FAIL: no harness works: …` | no harness answered the probe | install and sign in to `claude`, `codex` or `opencode`, then `vitrify probe` |
 | `FAIL: claude 2.1.332 …: claude -p … failed (…)` | the headless spelling failed: an old CLI, or not signed in | update the CLI or sign in to it, then `vitrify probe` |
 | `FAIL: claude judge: …: exit status 1: … → fix [harness.claude.judge] in …` | the CLI rejects a flag of that role, or the account cannot reach its model | edit that table (see [harnesses.md](harnesses.md#shipped-profiles)), then `vitrify probe` |
+| `FAIL: opencode …: Unrecognized flag: --variant …` | the profile is from an older vitrify; OpenCode 2.x takes the variant in `--model provider/model#variant` | set `effort_flag = ["--model", "{model}#{effort}"]` in `[harness.opencode]`, or move the home file aside and run `vitrify init` |
+| `FAIL: opencode …: Model unavailable: …` | the profile names a model the configured provider cannot reach | set `model` in `[harness.opencode.<role>]` to one `opencode models` lists, then `vitrify probe` |
 | `vitrify plan` prints `harness none → vitrify probe`; `vitrify run` refuses `no working harness is recorded → vitrify probe` | the probe record has no working harness | `vitrify probe`, then fix each `FAIL` it prints |
 | `claude (harness.preferred) is not recorded as working → vitrify probe` | the preferred harness failed its probe | `vitrify probe`; or set `harness.preferred = ""` to use any working one |
 | sessions use another effort than the profile's | a `CLAUDE_CODE_EFFORT_LEVEL` variable in your shell outranks `--effort` | unset it |

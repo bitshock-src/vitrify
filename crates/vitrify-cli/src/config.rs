@@ -577,25 +577,30 @@ effort = "xhigh"
 args = ["--sandbox", "read-only", "-c", "features.shell_tool=false"]
 
 # OpenCode. Models are provider/model, so pick the provider you have
-# credentials for; the effort is the provider's variant. Permissions are
-# OpenCode's own JSON, passed in OPENCODE_PERMISSION.
+# credentials for. OpenCode 2.x takes the effort as a variant in the same
+# argument, provider/model#variant, so `effort_flag` contains {model} and
+# replaces `model_flag` when a role sets an effort. The defaults use
+# OpenCode's free open-weight DeepSeek V4.1 Flash, which needs no paid
+# provider; for stronger sessions pick a model you can reach, such as
+# opencode/kimi-k3.1-pro or opencode/glm-5.3. Permissions are OpenCode's
+# own JSON, passed in OPENCODE_PERMISSION.
 [harness.opencode]
 model_flag = ["--model", "{model}"]
-effort_flag = ["--variant", "{effort}"]
+effort_flag = ["--model", "{model}#{effort}"]
 
 [harness.opencode.generate]
-model = "anthropic/claude-opus-5-5"
-effort = "medium"
+model = "opencode/deepseek-v4.1-flash-free"
+effort = "low"
 env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"deny","webfetch":"deny"}' }
 
 [harness.opencode.repair]
-model = "anthropic/claude-opus-5-5"
+model = "opencode/deepseek-v4.1-flash-free"
 effort = "high"
 env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"allow","webfetch":"deny"}' }
 
 [harness.opencode.judge]
-model = "anthropic/claude-opus-5-5"
-effort = "xhigh"
+model = "opencode/deepseek-v4.1-flash-free"
+effort = "max"
 env = { OPENCODE_PERMISSION = '{"edit":"deny","bash":"deny","webfetch":"deny"}' }
 "#;
 
@@ -663,6 +668,20 @@ mod tests {
         assert_eq!(
             claude.role_args(Role::Judge),
             ["--model", "best", "--effort", "xhigh", "--tools", ""]
+        );
+        // OpenCode 2.x takes model and variant in one --model argument
+        let opencode = config.profiles.get(Kind::Opencode);
+        assert_eq!(
+            opencode.role_args(Role::Generate),
+            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+        );
+        assert_eq!(
+            opencode.role_args(Role::Repair),
+            ["--model", "opencode/deepseek-v4.1-flash-free#high"]
+        );
+        assert_eq!(
+            opencode.role_args(Role::Judge),
+            ["--model", "opencode/deepseek-v4.1-flash-free#max"]
         );
         assert!(config.probe.is_empty());
     }
