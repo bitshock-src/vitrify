@@ -83,6 +83,8 @@ fn settings_in_a_schema_are_filled() {
         assert!(!out.contains("{{run."), "{kind}");
         assert!(!out.contains("{{lint."), "{kind}");
         assert!(!out.contains("{{mainline}}"), "{kind}");
+        assert!(!out.contains("{{authoring."), "{kind}");
+        assert!(!out.contains("{{approval:"), "{kind}");
     }
 }
 

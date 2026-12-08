@@ -16,7 +16,7 @@ pub fn settings() -> anyhow::Result<Settings> {
     Ok(settings_of(&crate::config::current()?.settings))
 }
 
-/// The nine settings as the `{{<setting key>}}` values a brief is filled with.
+/// The ten settings as the `{{<setting key>}}` values a brief is filled with.
 pub fn settings_of(s: &crate::config::Settings) -> Settings {
     [
         ("mainline", s.mainline.clone()),
@@ -34,6 +34,7 @@ pub fn settings_of(s: &crate::config::Settings) -> Settings {
             s.lint.readset_budget_bytes.to_string(),
         ),
         ("harness.preferred", s.harness.preferred.clone()),
+        ("authoring.approval", s.authoring.approval.clone()),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_string(), v))

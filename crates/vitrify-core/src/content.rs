@@ -179,7 +179,7 @@ pub fn brief(task: &str) -> Option<&'static Brief> {
 }
 
 /// The settings whose values assets name as `{{<key>}}`.
-pub const SETTING_KEYS: [&str; 9] = [
+pub const SETTING_KEYS: [&str; 10] = [
     "mainline",
     "run.workers",
     "run.jobs",
@@ -189,10 +189,86 @@ pub const SETTING_KEYS: [&str; 9] = [
     "run.worktree_dir",
     "lint.readset_budget_bytes",
     "harness.preferred",
+    "authoring.approval",
 ];
 
 /// Setting values by key, as the caller resolved them.
 pub type Settings = BTreeMap<String, String>;
+
+/// A sign-off sentence whose two fixed texts depend on `authoring.approval`.
+/// The placeholder is `{{approval:<name>}}`, which no setting key can collide
+/// with. The asset keeps the human text unchanged; the caller chooses the
+/// agent text by passing `authoring.approval = "agent"`.
+struct ApprovalSlot {
+    placeholder: &'static str,
+    human: &'static str,
+    agent: &'static str,
+}
+
+/// The sign-off wording of the `author` and `change` briefs and the TDD schema.
+const APPROVAL_SLOTS: [ApprovalSlot; 9] = [
+    ApprovalSlot {
+        placeholder: "{{approval:review}}",
+        human: "Set `status: In Review` and hand the TDD to the human: its path, the decisions it makes, and its open questions. Revise it as they say.",
+        agent: "Set `status: In Review` while the TDD is checked against the readiness checklist at the end of `vitrify schema tdd`; revise every line that fails.",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:signoff}}",
+        human: "Set `status: Approved` only when the human says it is approved. Never on your own judgment.",
+        agent: "Set `status: Approved` yourself when the readiness checklist at the end of `vitrify schema tdd` passes line by line, every line but `status is Approved`. If any line fails, stop and sharpen that line rather than approve.",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:author_handback}}",
+        human: "approval of the TDD; ",
+        agent: "",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:author_never}}",
+        human: "set `status: Approved` without the human's word",
+        agent: "set `status: Approved` before every readiness-checklist line but `status is Approved` passes",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:change_handback}}",
+        human: "the TDD's approval; ",
+        agent: "",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:change_never}}",
+        human: "set a TDD Approved without the human's word",
+        agent: "set a TDD Approved before every readiness-checklist line but `status is Approved` passes",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:changes}}",
+        human: "revisions the human approves",
+        agent: "revisions the agent approves after the readiness checklist passes",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:owner}}",
+        human: "Only the human who owns the design sets `Approved`.",
+        agent: "With `authoring.approval = \"agent\"`, the agent sets `status: Approved` itself once every line of the readiness checklist below passes except `status is Approved`. If any line fails, it stops and sharpens that line rather than approve.",
+    },
+    ApprovalSlot {
+        placeholder: "{{approval:revision}}",
+        human: "The TDD goes to `In Review`, is revised, and is Approved again by the human. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.",
+        agent: "The TDD goes to `In Review`, is revised, and is Approved again by the agent once every line of the readiness checklist passes except `status is Approved`. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.",
+    },
+];
+
+/// `body` with each `{{approval:<name>}}` slot filled for the
+/// `authoring.approval` value in `settings`. A missing or unrecognized value
+/// uses the human text; `vitrify-cli` validates the setting before it gets
+/// here.
+pub fn fill_slots(body: &str, settings: &Settings) -> String {
+    let agent = settings.get("authoring.approval").map(String::as_str) == Some("agent");
+    let mut out = body.to_string();
+    for slot in &APPROVAL_SLOTS {
+        out = out.replace(
+            slot.placeholder,
+            if agent { slot.agent } else { slot.human },
+        );
+    }
+    out
+}
 
 /// `body` with each `{{<key>}}` of `settings` replaced by its value. A
 /// placeholder whose key is not in the map is left as it is.
@@ -343,7 +419,8 @@ pub fn render_brief(
     let brief = brief(task).ok_or_else(|| ContentError::UnknownTask {
         task: task.to_string(),
     })?;
-    let body = fill_settings(brief.asset.body, settings);
+    let body = fill_slots(brief.asset.body, settings);
+    let body = fill_settings(&body, settings);
     render(&format!("vitrify brief {task}"), &body, part)
 }
 
@@ -353,7 +430,8 @@ pub fn render_schema(
     part: Option<usize>,
     settings: &Settings,
 ) -> Result<String, ContentError> {
-    let body = fill_settings(schema.asset().body, settings);
+    let body = fill_slots(schema.asset().body, settings);
+    let body = fill_settings(&body, settings);
     render(&format!("vitrify schema {}", schema.name()), &body, part)
 }
 

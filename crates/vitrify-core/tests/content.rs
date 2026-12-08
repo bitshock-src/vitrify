@@ -15,22 +15,42 @@ fn settings() -> Settings {
         .collect()
 }
 
+fn approval_settings(approval: &str) -> Settings {
+    let mut settings = settings();
+    settings.insert("authoring.approval".into(), approval.into());
+    settings
+}
+
+/// The slots first, then the setting values, as the renderers do.
+fn filled(body: &str, settings: &Settings) -> String {
+    content::fill_settings(&content::fill_slots(body, settings), settings)
+}
+
 /// Every printed document of the registry: `(command, filled body)`.
 fn documents() -> Vec<(String, String)> {
-    let settings = settings();
+    documents_with(&settings())
+}
+
+fn documents_with(settings: &Settings) -> Vec<(String, String)> {
     let mut docs = vec![("vitrify brief".to_string(), content::index_body())];
     for b in &BRIEFS {
         docs.push((
             format!("vitrify brief {}", b.task),
-            content::fill_settings(b.asset.body, &settings),
+            filled(b.asset.body, settings),
         ));
     }
     for s in [Schema::Sdd, Schema::Tdd] {
         docs.push((
             format!("vitrify schema {}", s.name()),
-            content::fill_settings(s.asset().body, &settings),
+            filled(s.asset().body, settings),
         ));
     }
+    docs
+}
+
+fn documents_in_both_modes() -> Vec<(String, String)> {
+    let mut docs = documents();
+    docs.extend(documents_with(&approval_settings("agent")));
     docs
 }
 
@@ -103,7 +123,7 @@ fn every_brief_and_schema_is_within_its_budget() {
             body.len()
         );
     }
-    for (command, body) in documents() {
+    for (command, body) in documents_in_both_modes() {
         let parts = content::part_count(&command, &body);
         let max_parts = match command.as_str() {
             "vitrify brief author" => 2,
@@ -122,7 +142,7 @@ fn every_brief_and_schema_is_within_its_budget() {
 
 #[test]
 fn every_printed_part_stays_within_10_kib_and_250_lines() {
-    for (command, body) in documents() {
+    for (command, body) in documents_in_both_modes() {
         for (i, out) in printed_parts(&command, &body).iter().enumerate() {
             assert!(
                 out.len() <= MAX_BYTES,
@@ -142,7 +162,7 @@ fn every_printed_part_stays_within_10_kib_and_250_lines() {
 
 #[test]
 fn the_first_line_and_the_end_line_state_the_real_length_and_last_line() {
-    for (command, body) in documents() {
+    for (command, body) in documents_in_both_modes() {
         let parts = printed_parts(&command, &body);
         let total = parts.len();
         for (i, out) in parts.iter().enumerate() {
@@ -320,10 +340,12 @@ fn the_index_names_every_document_that_prints_in_parts_with_its_count() {
         .lines()
         .find(|l| l.starts_with("Printed in parts:"))
         .expect("the index names what prints in parts");
-    for (command, body) in documents().into_iter().skip(1) {
-        let n = content::part_count(&command, &body);
-        let named = format!("`{command}` ({n} parts)");
-        assert_eq!(line.contains(&named), n > 1, "{command}: {n} parts; {line}");
+    for settings in [settings(), approval_settings("agent")] {
+        for (command, body) in documents_with(&settings).into_iter().skip(1) {
+            let n = content::part_count(&command, &body);
+            let named = format!("`{command}` ({n} parts)");
+            assert_eq!(line.contains(&named), n > 1, "{command}: {n} parts; {line}");
+        }
     }
 }
 
@@ -344,6 +366,72 @@ fn render_brief_and_render_schema_fill_settings_and_name_what_is_unknown() {
 }
 
 #[test]
+fn author_change_and_tdd_render_human_and_agent_sign_off() {
+    let human = approval_settings("human");
+    let agent = approval_settings("agent");
+
+    for task in ["author", "change"] {
+        let command = format!("vitrify brief {task}");
+        let body = content::brief(task).unwrap().asset.body;
+        let h = printed_parts(&command, &filled(body, &human)).join("\n");
+        let a = printed_parts(&command, &filled(body, &agent)).join("\n");
+        for out in [&h, &a] {
+            assert!(!out.contains("{{approval:"), "{task}: {out}");
+        }
+        assert!(
+            h.contains("Set `status: Approved` only when the human says it is approved."),
+            "{task}: {h}"
+        );
+        assert!(
+            a.contains("Set `status: Approved` yourself when the readiness checklist"),
+            "{task}: {a}"
+        );
+        assert!(
+            !a.contains("only when the human says it is approved"),
+            "{a}"
+        );
+        if task == "author" {
+            assert!(
+                h.contains("Hand back to the human: approval of the TDD;"),
+                "{h}"
+            );
+            assert!(!a.contains("approval of the TDD;"), "{a}");
+            assert!(
+                a.contains("Never: set `status: Approved` before every readiness-checklist line"),
+                "{a}"
+            );
+        } else {
+            assert!(h.contains("the TDD's approval;"), "{h}");
+            assert!(!a.contains("the TDD's approval;"), "{a}");
+            assert!(
+                a.contains("set a TDD Approved before every readiness-checklist line"),
+                "{a}"
+            );
+        }
+    }
+
+    let body = Schema::Tdd.asset().body;
+    let h = printed_parts("vitrify schema tdd", &filled(body, &human)).join("\n");
+    let a = printed_parts("vitrify schema tdd", &filled(body, &agent)).join("\n");
+    for out in [&h, &a] {
+        assert!(!out.contains("{{approval:"), "{out}");
+    }
+    assert!(h.contains("revisions the human approves"), "{h}");
+    assert!(
+        h.contains("Only the human who owns the design sets `Approved`."),
+        "{h}"
+    );
+    assert!(h.contains("Approved again by the human."), "{h}");
+    assert!(a.contains("revisions the agent approves"), "{a}");
+    assert!(
+        a.contains("With `authoring.approval = \"agent\"`, the agent sets `status: Approved`"),
+        "{a}"
+    );
+    assert!(a.contains("Approved again by the agent"), "{a}");
+    assert!(!a.contains("Only the human who owns the design"), "{a}");
+}
+
+#[test]
 fn every_setting_placeholder_of_an_asset_is_filled_when_it_prints() {
     let settings = settings();
     let mut all: Vec<(String, &str)> = BRIEFS
@@ -354,7 +442,11 @@ fn every_setting_placeholder_of_an_asset_is_filled_when_it_prints() {
         all.push((s.asset().path.to_string(), s.asset().body));
     }
     for (path, body) in all {
-        let filled = content::fill_settings(body, &settings);
+        let filled = filled(body, &settings);
+        assert!(
+            !filled.contains("{{approval:"),
+            "{path}: slot left unfilled"
+        );
         for key in SETTING_KEYS {
             assert!(!filled.contains(&format!("{{{{{key}}}}}")), "{path}: {key}");
         }

@@ -22,12 +22,16 @@ or records an open question, and a unit with an open question is not built.
 | | TDD (technical design document) | SDD (software design document) |
 |---|---|---|
 | Says | why: the problem, goals, architecture, rationale, rejected alternatives | what, exactly: pinned technologies, ownership, contracts, units, commands |
-| Changes by | a revision a person approves | edits in place, committed, then built |
+| Changes by | a revision a person approves, or the agent with `authoring.approval = "agent"` | edits in place, committed, then built |
 | Read by | reviewers and the SDD's author | every coding session, through its reading set |
 
 One TDD can drive several SDDs. An SDD names its TDD by path, and an SDD is built only while its
 TDD has `status: Approved`. Setting a TDD back to `In Review` for a revision stops its SDDs
-building until it is approved again. See [human/write-a-tdd.md](../human/write-a-tdd.md).
+building until it is approved again. Who approves is `authoring.approval`: `"human"` (the default)
+is the person who owns the design; `"agent"` lets the agent approve once every line of the
+readiness checklist at the end of `vitrify schema tdd` passes except `status is Approved`. The
+setting delegates sign-off, not the design decisions themselves.
+See [human/write-a-tdd.md](../human/write-a-tdd.md).
 
 calc has one of each: `docs/tdd/calc.md` and `specs/calc/`.
 

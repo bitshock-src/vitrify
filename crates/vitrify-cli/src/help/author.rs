@@ -12,7 +12,7 @@ Prints:  the index (each brief, who reads it, and when, and what prints in parts
          (`vitrify brief <task> --part <n>`).
 Exit status: 0 printed · 3 an unknown task, or a part that does not exist
 Config:  the settings a brief names: run.*, lint.readset_budget_bytes, mainline,
-         harness.preferred
+         harness.preferred, authoring.approval
 Reading: read a brief whole, to its end line, before acting on any of it. Never cut it
          with head, tail, grep or sed -n; if your tool truncates output, run
          `vitrify brief <task> > <file>` and read the file to its end.
@@ -29,7 +29,8 @@ Writes:  nothing
 Prints:  the schema in the frame `vitrify brief` uses: its length and last line first,
          that line last, in parts when it is longer than 10 KiB or 250 lines
 Exit status: 0 printed · 3 a part that does not exist
-Config:  the settings a schema names: lint.readset_budget_bytes among them
+Config:  the settings a schema names: lint.readset_budget_bytes for both,
+         authoring.approval for tdd
 Reading: read a schema whole, to its end line. Never cut it with head, tail, grep or
          sed -n; if your tool truncates output, run `vitrify schema <kind> > <file>`
          and read the file to its end.

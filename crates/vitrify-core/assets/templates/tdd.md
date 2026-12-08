@@ -6,7 +6,7 @@ status: Draft
 
 # {{title}}
 
-[Replace every bracketed line. What an SDD takes from each section is in `vitrify schema tdd`. Keep the numbers §1 to §6: SDD text cites them. Set `status: In Review` when the design is ready for review; only the human who owns the design sets `Approved`.]
+[Replace every bracketed line. What an SDD takes from each section is in `vitrify schema tdd`. Keep the numbers §1 to §6: SDD text cites them. Set `status: In Review` when the design is ready for review. Who sets `Approved` is `authoring.approval`: `"human"` (the human who owns the design, the default) or `"agent"` (the agent, after the readiness checklist passes).]
 
 ## 1. Context and Scope
 

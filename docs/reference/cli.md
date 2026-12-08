@@ -126,7 +126,8 @@ Prints the SDD schema (the default) or the TDD schema, in the frame `vitrify bri
 parts when it is longer than 10 KiB or 250 lines. The schemas are the rules of the spec formats;
 these docs link to them rather than repeat them.
 
-- **Reads** nothing on disk but the settings (`lint.readset_budget_bytes` is filled in).
+- **Reads** nothing on disk but the settings (`lint.readset_budget_bytes` and, for the TDD
+  schema, `authoring.approval` are filled in).
 - **Writes** nothing.
 - **Exit** 0; 3 for a part that does not exist.
 

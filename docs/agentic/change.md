@@ -2,7 +2,8 @@
 
 For people who want a coding agent to change an existing spec: a new behavior, a fixed contract,
 an answered question, or code they wrote by hand. This page says what to ask, how to read the plan
-the agent shows you before it commits, and what you approve.
+the agent shows you before it commits, what you approve, and what `authoring.approval` can
+delegate.
 
 ## What to ask
 
@@ -27,9 +28,13 @@ beside it and no change log: git history is the record. What the edit regenerate
 worked out from content, so nothing needs listing by hand.
 
 **Design changes start at the TDD.** When the change moves the design, the agent sets the TDD to
-`In Review`, interviews you in rounds of at most five questions, revises it, and hands it back to
-you. While the TDD is not Approved, its SDDs do not build, so approve it before the commit. A
-local choice the TDD leaves open needs no revision: the agent records it as a `D-###`.
+`In Review`, interviews you in rounds of at most five questions, and revises it. With the default
+`authoring.approval = "human"`, it hands the TDD back to you to approve before the commit. With
+`authoring.approval = "agent"` in `.vitrify/config.toml` or the home file, it instead sets
+`status: Approved` itself once every line of the readiness checklist at the end of
+`vitrify schema tdd` passes except `status is Approved`; if any other line fails, it sharpens that
+line rather than approve. While the TDD is not Approved, its SDDs do not build. A local choice the
+TDD leaves open needs no revision: the agent records it as a `D-###`.
 
 **Answering a question.** You answer; the agent writes the answer into the text it decides,
 removes the `OPEN(Q-###)` markers, and marks the entry resolved in `decisions.md`. A question
@@ -94,13 +99,17 @@ TDD revision, pre-written tests, stamped `state.json` files and any code you wro
 builds it. A change spread over several commits during a run costs extra test passes, because a
 run builds the commit it started from and merges later ones at publish.
 
-**You approve:** the TDD revision, every answer to a question, and the plan.
+**You approve:** every answer to a question and the plan, and, with the default
+`authoring.approval = "human"`, the TDD revision. With `"agent"`, the agent signs off the TDD after
+the readiness checklist passes; you still decide every design question.
 
 ## What the agent never does
 
 - edit a `state.json` by hand, or stamp to skip a behavior change;
 - commit a change piece by piece;
-- set a TDD Approved without your word;
+- with `authoring.approval = "human"` (the default), set a TDD Approved without your word;
+- with `authoring.approval = "agent"`, set a TDD Approved before every readiness-checklist line but
+  `status is Approved` passes;
 - run `vitrify init` or `vitrify probe`.
 
 ## Next

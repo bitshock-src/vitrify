@@ -40,8 +40,8 @@ After upgrading vitrify or a harness, run `vitrify probe`.
 
 **Through a coding agent.** Start your agent in the repository and tell it what you want, adding
 "Start with `vitrify brief`". The agent learns the procedures from the binary, writes the TDD and
-the SDD with you, and runs the build; you approve the design and answer its questions. See
-[docs/agentic/quick-start.md](docs/agentic/quick-start.md).
+the SDD with you, and runs the build; you approve the design decisions and answer its questions.
+See [docs/agentic/quick-start.md](docs/agentic/quick-start.md).
 
 **By hand.** Write the specs yourself and run the build from your shell:
 

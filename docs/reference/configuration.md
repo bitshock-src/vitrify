@@ -1,7 +1,7 @@
 # Configuration
 
 For anyone who tunes how vitrify runs on a machine or in a repository: the settings files, their
-precedence, the nine settings, the harness tables and the environment variables.
+precedence, the ten settings, the harness tables and the environment variables.
 
 ## The files
 
@@ -27,7 +27,7 @@ From lowest to highest:
 3. the repository file, key by key: a repository `[run]` that sets only `workers` keeps every other
    `run.*` value of the home file, and a `[harness.claude.generate]` that sets only `model` keeps
    the home file's `effort`, `args` and `env`;
-4. the variables `VITRIFY_<SECTION>_<KEY>`, for the nine settings only.
+4. the variables `VITRIFY_<SECTION>_<KEY>`, for the ten settings only.
 
 The repository file may not carry `[probe]` tables: they describe a machine, so a repository file
 with one is refused.
@@ -48,6 +48,7 @@ The repository file may leave `schema` out; when it has one, it must be `2`.
 | Setting | Default | Variable | Meaning |
 |---|---|---|---|
 | `mainline` | `""` | `VITRIFY_MAINLINE` | the branch a run publishes to; empty is the branch the primary checkout has checked out |
+| `authoring.approval` | `"human"` | `VITRIFY_AUTHORING_APPROVAL` | who sets a TDD `Approved`: `human`, the person who owns the design, or `agent`, once the readiness checklist passes |
 | `run.workers` | `20` | `VITRIFY_RUN_WORKERS` | sessions at once; at least 1 |
 | `run.jobs` | `0` | `VITRIFY_RUN_JOBS` | test commands at once; 0 is one per core |
 | `run.session_timeout_minutes` | `30` | `VITRIFY_RUN_SESSION_TIMEOUT_MINUTES` | a session's wall-clock limit; at least 1 |
@@ -59,6 +60,12 @@ The repository file may leave `schema` out; when it has one, it must be `2`.
 
 Counts are integers; `run.jobs`, `run.repair_attempts` and `run.repair_cycles` may be 0. A
 variable holding a value the setting does not take is refused, naming the variable.
+
+`authoring.approval = "human"` is the default: only the person who owns the design sets a TDD
+`Approved`. With `"agent"`, the agent sets it itself once every line of the readiness checklist at
+the end of `vitrify schema tdd` passes except `status is Approved`; if any other line fails, it
+sharpens that line instead of approving. The interview and design authority stay with the human in
+either mode. A settings file without `[authoring]` stays valid at `schema = 2` and uses `human`.
 
 `vitrify plan` suggests a higher `run.workers` when more units need code than can run at once.
 [human/run-from-the-shell.md](../human/run-from-the-shell.md#settings-that-shape-a-run) says when
@@ -115,7 +122,7 @@ The `[probe]` tables at the end of the home file are what the last `vitrify init
 |---|---|---|
 | `VITRIFY_HOME` | `~/.vitrify` | the home: `config.toml` and `worktrees/`; an empty value is the default |
 | `VITRIFY_PROBE_TIMEOUT_SECS` | `60` | how long one probe call of `init` or `probe` may take |
-| `VITRIFY_<SECTION>_<KEY>` | | one of the nine settings, as in the table above |
+| `VITRIFY_<SECTION>_<KEY>` | | one of the ten settings, as in the table above |
 
 ```sh
 VITRIFY_RUN_WORKERS=8 vitrify run
@@ -127,6 +134,9 @@ VITRIFY_RUN_WORKERS=8 vitrify run
 # .vitrify/config.toml
 schema = 2
 mainline = "main"
+
+[authoring]
+approval = "agent"   # or "human" (the default): the design owner approves the TDD
 
 [run]
 workers = 8
