@@ -10,7 +10,7 @@
 //!    or `nohup ` first). Help texts, which have no fences, count a line that
 //!    starts with `vitrify ` too.
 //! 2. A candidate whose second word starts with a digit is a version line
-//!    (`vitrify 0.9.0 — …`), not an invocation.
+//!    (`vitrify 0.10.0 — …`), not an invocation.
 //! 3. `[…]` optional groups are dropped, nesting included, and so are `…` and
 //!    `...`. The command ends at a shell operator (`|`, `||`, `>`, `>>`, `2>`,
 //!    `<`, `&&`, `&`, `;`), a `#` comment or a prose marker (`·`, `→`, `—`);
@@ -309,7 +309,7 @@ fn the_briefs_and_schemas_name_every_command_they_teach() {
 fn the_extraction_finds_spans_and_fenced_lines_and_skips_the_rest() {
     let doc = "\
 Run `vitrify plan --json` first, then `vitrify status --follow`.
-A version `vitrify 0.9.0 — build`, a crate `vitrify-cli`, a path `~/.vitrify/x`.
+A version `vitrify 0.10.0 — build`, a crate `vitrify-cli`, a path `~/.vitrify/x`.
 
 ```sh
 $ vitrify lint --json | jq .
@@ -328,7 +328,7 @@ vitrify run outside a block or a span is prose.
         [
             (1, "vitrify plan --json".to_string()),
             (1, "vitrify status --follow".to_string()),
-            (2, "vitrify 0.9.0 — build".to_string()),
+            (2, "vitrify 0.10.0 — build".to_string()),
             (5, "vitrify lint --json | jq .".to_string()),
             (6, "vitrify run &".to_string()),
             (
@@ -376,7 +376,7 @@ fn placeholders_become_valid_values() {
         ["vitrify", "schema", "sdd"]
     );
     assert!(argv("vitrify <command> --help").is_none());
-    assert!(argv("vitrify 0.9.0 — build").is_none());
+    assert!(argv("vitrify 0.10.0 — build").is_none());
 }
 
 #[test]
