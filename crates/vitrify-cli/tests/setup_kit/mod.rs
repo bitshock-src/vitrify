@@ -17,8 +17,9 @@ use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
 /// The settings variables a developer's shell might set; tests clear them.
-pub const SETTING_VARS: [&str; 9] = [
+pub const SETTING_VARS: [&str; 10] = [
     "VITRIFY_MAINLINE",
+    "VITRIFY_AUTHORING_APPROVAL",
     "VITRIFY_RUN_WORKERS",
     "VITRIFY_RUN_JOBS",
     "VITRIFY_RUN_SESSION_TIMEOUT_MINUTES",

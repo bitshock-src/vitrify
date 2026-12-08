@@ -40,7 +40,7 @@ Read these to understand what a run does with your specs. Both ways in assume th
 ## Working through a coding agent
 
 - [agentic/quick-start.md](agentic/quick-start.md): install, `vitrify init`, the prompts to give
-  your agent, and what you approve.
+  your agent, what you approve, and what `authoring.approval` can delegate.
 - [agentic/author.md](agentic/author.md): from a PRD to a TDD and an SDD with an agent, and where
   you review.
 - [agentic/change.md](agentic/change.md): changing specs with an agent, and reading the plan

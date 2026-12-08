@@ -71,6 +71,7 @@ fn a_tdd_is_written_beside_the_working_directory() {
         out.stderr
             .starts_with("next: fill checkout-flow.md per `vitrify schema tdd`")
     );
+    assert!(out.stderr.contains("authoring.approval"), "{}", out.stderr);
     let text = fx.read("checkout-flow.md");
     assert!(
         text.starts_with("---\ntdd: checkout-flow\ntitle: Checkout Flow\nstatus: Draft\n---\n")

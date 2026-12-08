@@ -26,6 +26,36 @@ fn stdout_of(args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+fn stdout_with_approval(args: &[&str], approval: &str) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let out = vitrify(&home)
+        .env("VITRIFY_AUTHORING_APPROVAL", approval)
+        .args(args)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Every part of one brief or schema, with `authoring.approval` in force.
+fn all_parts_with_approval(args: &[&str], approval: &str) -> String {
+    let first = stdout_with_approval(args, approval);
+    let line = first.lines().next().unwrap();
+    let total: usize = match line.split(" — part 1 of ").nth(1) {
+        Some(rest) => rest.split(',').next().unwrap().parse().unwrap(),
+        None => 1,
+    };
+    let mut parts = vec![first];
+    for k in 2..=total {
+        let k = k.to_string();
+        let mut part_args = args.to_vec();
+        part_args.extend(["--part", k.as_str()]);
+        parts.push(stdout_with_approval(&part_args, approval));
+    }
+    parts.join("\n")
+}
+
 /// The frame's first and last lines agree with the real output.
 fn assert_framed(command: &str, out: &str) {
     let lines: Vec<&str> = out.lines().collect();
@@ -60,11 +90,41 @@ fn every_brief_prints_in_its_frame_with_its_settings_filled() {
         let first = stdout_of(&["brief", b.task]);
         assert_framed_part(&command, &first);
         assert!(
-            !first.contains("{{run."),
+            !first.contains("{{run.") && !first.contains("{{approval:"),
             "{}: setting left unfilled",
             b.task
         );
     }
+}
+
+#[test]
+fn authoring_approval_selects_the_sign_off_wording_in_briefs_and_schemas() {
+    for task in ["author", "change"] {
+        let args = ["brief", task];
+        let human = all_parts_with_approval(&args, "human");
+        let agent = all_parts_with_approval(&args, "agent");
+        assert!(!human.contains("{{approval:"), "{task}: {human}");
+        assert!(!agent.contains("{{approval:"), "{task}: {agent}");
+        assert!(
+            human.contains("Set `status: Approved` only when the human says it is approved."),
+            "{task}: {human}"
+        );
+        assert!(
+            agent.contains("Set `status: Approved` yourself when the readiness checklist"),
+            "{task}: {agent}"
+        );
+        assert!(
+            !agent.contains("only when the human says it is approved"),
+            "{agent}"
+        );
+    }
+
+    let human = all_parts_with_approval(&["schema", "tdd"], "human");
+    let agent = all_parts_with_approval(&["schema", "tdd"], "agent");
+    assert!(!human.contains("{{approval:"), "{human}");
+    assert!(!agent.contains("{{approval:"), "{agent}");
+    assert!(human.contains("Only the human who owns the design sets `Approved`."));
+    assert!(agent.contains("Approved again by the agent"));
 }
 
 /// `assert_framed` for a document that may print in parts.
@@ -140,7 +200,7 @@ fn a_part_that_does_not_exist_is_refused_naming_the_first_part() {
 }
 
 #[test]
-fn the_settings_the_briefs_are_filled_from_are_the_nine_settings() {
+fn the_settings_the_briefs_are_filled_from_are_the_ten_settings() {
     let defaults = vitrify_cli::config::Settings::default();
     let settings: Settings = vitrify_cli::cmd::brief::settings_of(&defaults);
     let keys: Vec<&str> = settings.keys().map(String::as_str).collect();
@@ -149,4 +209,5 @@ fn the_settings_the_briefs_are_filled_from_are_the_nine_settings() {
     assert_eq!(keys, expected);
     assert_eq!(settings["run.workers"], "20");
     assert_eq!(settings["lint.readset_budget_bytes"], "65536");
+    assert_eq!(settings["authoring.approval"], "human");
 }

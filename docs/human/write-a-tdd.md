@@ -34,9 +34,12 @@ status: Draft
 ```
 
 `status` moves from `Draft` to `In Review` when the design is ready for review, and to `Approved`
-when the person who owns the design approves it. That is the only field lint reads, and it
-matters: an SDD is built only while its TDD is Approved. Setting the TDD back to `In Review` for a
-revision stops its SDDs building until it is approved again.
+when the person who owns the design approves it. `authoring.approval` names who may give that
+approval: `"human"` (the default) is the design owner, while `"agent"` lets an agent set
+`status: Approved` itself once every line of the readiness checklist passes except
+`status is Approved`. The setting delegates sign-off, not design authority. That status is the
+only field lint reads, and it matters: an SDD is built only while its TDD is Approved. Setting the
+TDD back to `In Review` for a revision stops its SDDs building until it is approved again.
 
 ## The six sections
 

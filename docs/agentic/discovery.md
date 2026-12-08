@@ -85,7 +85,7 @@ your harness sign-ins, role profiles and probe record under your control.
 | it guesses at commands or flags | "Read `vitrify brief` and the procedure it points to, whole." |
 | it reads a procedure with `head`, `tail` or `grep`, or stops partway | "Read the whole procedure to its end line; write it to a file if your tool truncates." |
 | it runs `vitrify init` or `vitrify probe` | "Machine setup is mine: hand me the error instead." |
-| it sets a TDD Approved on its own | "Only I approve the TDD. Set it back to In Review." |
+| it sets a TDD Approved on its own | with `authoring.approval = "human"` (the default): "Only I approve the TDD. Set it back to In Review." With `"agent"`, check that it waited for every readiness-checklist line but `status is Approved` to pass |
 | it edits a `state.json`, or writes code a unit owns | "The run writes code and state. Revert that, and follow the procedure." |
 | it starts `vitrify run` in the foreground | "Start the run in the background, as the run procedure says." |
 

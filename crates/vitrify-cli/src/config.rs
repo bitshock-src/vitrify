@@ -28,9 +28,16 @@ pub const SCHEMA: i64 = 2;
 pub struct Settings {
     /// The branch the run publishes to; empty is the primary checkout's branch.
     pub mainline: String,
+    pub authoring: AuthoringSettings,
     pub run: RunSettings,
     pub lint: LintSettings,
     pub harness: HarnessSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AuthoringSettings {
+    /// Who sets a TDD `Approved`: `human` or `agent`.
+    pub approval: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -272,7 +279,7 @@ fn check(table: &toml::Table, path: &Path, layer: Layer) -> anyhow::Result<()> {
                     ),
                 ));
             }
-            "run" | "lint" => {
+            "run" | "lint" | "authoring" => {
                 let section = value.as_table().ok_or_else(|| not_table(key))?;
                 let known: Vec<&str> = KEYS
                     .iter()
@@ -294,7 +301,10 @@ fn check(table: &toml::Table, path: &Path, layer: Layer) -> anyhow::Result<()> {
                 }
             }
             _ => {
-                return Err(unknown(key, "schema, mainline, [run], [lint], [harness]"));
+                return Err(unknown(
+                    key,
+                    "schema, mainline, [run], [lint], [authoring], [harness]",
+                ));
             }
         }
     }
@@ -389,8 +399,8 @@ fn quoted(set: &[&str]) -> String {
         .join(", ")
 }
 
-/// The nine settings, in [`Settings::from_values`] order.
-const KEYS: [Key; 9] = [
+/// The ten settings, in [`Settings::from_values`] order.
+const KEYS: [Key; 10] = [
     Key {
         name: "mainline",
         default: Default_::Str(""),
@@ -427,6 +437,10 @@ const KEYS: [Key; 9] = [
         name: "harness.preferred",
         default: Default_::OneOf("", &["", "claude", "codex", "opencode"]),
     },
+    Key {
+        name: "authoring.approval",
+        default: Default_::OneOf("human", &["human", "agent"]),
+    },
 ];
 
 impl Settings {
@@ -445,6 +459,7 @@ impl Settings {
         };
         Settings {
             mainline: s(0),
+            authoring: AuthoringSettings { approval: s(9) },
             run: RunSettings {
                 workers: n(1) as usize,
                 jobs,
@@ -475,6 +490,10 @@ pub const DEFAULT_CONFIG: &str = r#"schema = 2                     # this file's
 # variables override both: VITRIFY_RUN_WORKERS, VITRIFY_MAINLINE.
 
 mainline = ""                  # the branch a run publishes to; "" = the primary checkout's
+
+[authoring]
+approval = "human"             # who sets a TDD Approved: "human" or "agent";
+                               #   "agent" signs off after the readiness checklist passes
 
 [run]
 workers = 20                   # sessions at once
@@ -558,25 +577,30 @@ effort = "xhigh"
 args = ["--sandbox", "read-only", "-c", "features.shell_tool=false"]
 
 # OpenCode. Models are provider/model, so pick the provider you have
-# credentials for; the effort is the provider's variant. Permissions are
-# OpenCode's own JSON, passed in OPENCODE_PERMISSION.
+# credentials for. OpenCode 2.x takes the effort as a variant in the same
+# argument, provider/model#variant, so `effort_flag` contains {model} and
+# replaces `model_flag` when a role sets an effort. The defaults use
+# OpenCode's free open-weight DeepSeek V4.1 Flash, which needs no paid
+# provider; for stronger sessions pick a model you can reach, such as
+# opencode/kimi-k3.1-pro or opencode/glm-5.3. Permissions are OpenCode's
+# own JSON, passed in OPENCODE_PERMISSION.
 [harness.opencode]
 model_flag = ["--model", "{model}"]
-effort_flag = ["--variant", "{effort}"]
+effort_flag = ["--model", "{model}#{effort}"]
 
 [harness.opencode.generate]
-model = "anthropic/claude-opus-5-5"
-effort = "medium"
+model = "opencode/deepseek-v4.1-flash-free"
+effort = "low"
 env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"deny","webfetch":"deny"}' }
 
 [harness.opencode.repair]
-model = "anthropic/claude-opus-5-5"
+model = "opencode/deepseek-v4.1-flash-free"
 effort = "high"
 env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"allow","webfetch":"deny"}' }
 
 [harness.opencode.judge]
-model = "anthropic/claude-opus-5-5"
-effort = "xhigh"
+model = "opencode/deepseek-v4.1-flash-free"
+effort = "max"
 env = { OPENCODE_PERMISSION = '{"edit":"deny","bash":"deny","webfetch":"deny"}' }
 "#;
 
@@ -627,6 +651,7 @@ mod tests {
         assert_eq!(config.settings, Settings::default());
         let s = &config.settings;
         assert_eq!(s.mainline, "");
+        assert_eq!(s.authoring.approval, "human");
         assert_eq!(s.run.workers, 20);
         assert_eq!(s.run.session_timeout_minutes, 30);
         assert_eq!(s.run.repair_attempts, 3);
@@ -643,6 +668,20 @@ mod tests {
         assert_eq!(
             claude.role_args(Role::Judge),
             ["--model", "best", "--effort", "xhigh", "--tools", ""]
+        );
+        // OpenCode 2.x takes model and variant in one --model argument
+        let opencode = config.profiles.get(Kind::Opencode);
+        assert_eq!(
+            opencode.role_args(Role::Generate),
+            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+        );
+        assert_eq!(
+            opencode.role_args(Role::Repair),
+            ["--model", "opencode/deepseek-v4.1-flash-free#high"]
+        );
+        assert_eq!(
+            opencode.role_args(Role::Judge),
+            ["--model", "opencode/deepseek-v4.1-flash-free#max"]
         );
         assert!(config.probe.is_empty());
     }
@@ -673,6 +712,68 @@ mod tests {
         // untouched keys keep their file values
         assert_eq!(config.settings.run.jobs, 3);
         assert_eq!(config.settings.harness.preferred, "codex");
+    }
+
+    #[test]
+    fn authoring_approval_resolves_home_repository_then_environment() {
+        let home = "schema = 2\n[authoring]\napproval = \"agent\"\n";
+        let d = dirs(home, None);
+        assert_eq!(
+            load(&d.home, None, &[])
+                .unwrap()
+                .settings
+                .authoring
+                .approval,
+            "agent"
+        );
+
+        let d = dirs(home, Some("[authoring]\napproval = \"human\"\n"));
+        assert_eq!(
+            load(&d.home, Some(&d.repo), &[])
+                .unwrap()
+                .settings
+                .authoring
+                .approval,
+            "human"
+        );
+
+        let vars = env(&[("VITRIFY_AUTHORING_APPROVAL", "agent")]);
+        assert_eq!(
+            load(&d.home, Some(&d.repo), &vars)
+                .unwrap()
+                .settings
+                .authoring
+                .approval,
+            "agent"
+        );
+    }
+
+    #[test]
+    fn an_invalid_authoring_approval_names_its_key_and_file_or_variable() {
+        let d = dirs("schema = 2\n[authoring]\napproval = \"robot\"\n", None);
+        let (code, msg) = message(load(&d.home, None, &[]).unwrap_err());
+        assert_eq!(code, exit::REFUSED);
+        assert!(msg.contains("config.toml"), "{msg}");
+        assert!(
+            msg.contains("`authoring.approval` must be one of \"human\", \"agent\""),
+            "{msg}"
+        );
+
+        let d = dirs("schema = 2\n", None);
+        let (code, msg) = message(
+            load(
+                &d.home,
+                None,
+                &env(&[("VITRIFY_AUTHORING_APPROVAL", "robot")]),
+            )
+            .unwrap_err(),
+        );
+        assert_eq!(code, exit::REFUSED);
+        assert!(msg.contains("VITRIFY_AUTHORING_APPROVAL=robot"), "{msg}");
+        assert!(
+            msg.contains("`authoring.approval` must be one of \"human\", \"agent\""),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -708,9 +809,13 @@ mod tests {
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert!(msg.contains("`run.worker_cap` is not a setting"), "{msg}");
         assert!(msg.contains("workers, jobs"), "{msg}");
-        let d = dirs("schema = 2\n[authoring]\napproval = \"human\"\n", None);
+        let d = dirs("schema = 2\n[authoring]\nsignoff = \"agent\"\n", None);
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
-        assert!(msg.contains("`authoring` is not a setting"), "{msg}");
+        assert!(
+            msg.contains("`authoring.signoff` is not a setting"),
+            "{msg}"
+        );
+        assert!(msg.contains("approval"), "{msg}");
         let d = dirs("schema = 2\n[harness.gemini]\nmodel_flag = []\n", None);
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert!(msg.contains("`harness.gemini` is not a setting"), "{msg}");

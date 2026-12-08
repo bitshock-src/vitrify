@@ -5,7 +5,7 @@ This schema does not teach how to write a technical design document (TDD). It de
 | | TDD | SDD |
 |---|---|---|
 | Records | the why: problem, goals, architecture, rationale, rejected alternatives | the what and exactly how: pins, ownership, frozen contracts, units, commands |
-| Changes by | revisions the human approves | edits in place, committed and then built |
+| Changes by | {{approval:changes}} | edits in place, committed and then built |
 | Read by | reviewers and the SDD's author | every coding session, through a bounded reading set |
 
 A session never reads the TDD: what a unit needs is copied into the SDD exactly, and the SDD cites `TDD §n` for the why. "§n" below is a section of the TDD; "SDD §n" is a section of the SDD schema.
@@ -22,7 +22,7 @@ status: Approved
 
 - `tdd`: the TDD's slug, `[a-z0-9-]+`; `vitrify new sdd <slug>` finds the TDD whose slug it is. `title`: its name. `status`: `Draft`, `In Review` or `Approved`. Lint reports a missing key or another status, in every SDD that names the TDD.
 - An SDD names its TDD by path (`tdd:`); no revision is pinned. An Active SDD needs its TDD Approved, so setting a TDD back to `In Review` for a revision stops its SDDs building until it is Approved again.
-- Only the human who owns the design sets `Approved`.
+- {{approval:owner}}
 - Section numbers §1 to §6 are stable: SDD text cites them. New material appends; removed material leaves its number unused.
 - One TDD may drive several SDDs, whose scope roots are disjoint.
 
@@ -88,7 +88,7 @@ Migration strategy, release sequence, rollback. Units have no order: every unit 
 
 1. **Forward.** The SDD is derived from the Approved TDD; every consequential decision cites `TDD §n` or records a `D-###`.
 2. **Backward.** Building reveals a gap: the SDD records a `Q-###`, blocks the units it affects, and the rest builds. SDD text never asks for a TDD change.
-3. **Resolution.** The TDD goes to `In Review`, is revised, and is Approved again by the human. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.
+3. **Resolution.** {{approval:revision}}
 
 A local choice the TDD never needed to make takes the short way: a `D-###`, with no revision.
 

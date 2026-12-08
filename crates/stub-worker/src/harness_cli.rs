@@ -6,7 +6,7 @@
 //! |---|---|---|---|
 //! | `claude` | `-p` | `--output-format stream-json --verbose` | the positional prompt, else stdin |
 //! | `codex` | `exec` | `--json` | the positional prompt, else (or for `-`) stdin |
-//! | `opencode` | `run` | `--format json` | the positional message only |
+//! | `opencode` | `run` | `--format json` | the positional message, else stdin |
 //!
 //! Scripted through variables, each a comma-separated list:
 //!
@@ -58,7 +58,7 @@ impl Harness {
             match self {
                 Harness::Claude => "2.1.332 (Claude Code)",
                 Harness::Codex => "codex-cli 0.167.0",
-                Harness::Opencode => "1.19.5",
+                Harness::Opencode => "2.4.6",
             }
             .to_string()
         })
@@ -109,7 +109,6 @@ impl Harness {
             Harness::Opencode => &[
                 ("-m", false),
                 ("--model", false),
-                ("--variant", false),
                 ("--agent", false),
                 ("--format", false),
                 ("-s", false),
@@ -224,6 +223,44 @@ fn rejection(harness: Harness, flags: &[(String, Vec<String>)]) -> Option<(Strin
     None
 }
 
+/// OpenCode 2.x rejects an unknown flag before it reads the prompt.
+fn unknown_flag(harness: Harness, flags: &[(String, Vec<String>)]) -> Option<(String, u8)> {
+    if harness != Harness::Opencode {
+        return None;
+    }
+    let known: Vec<&str> = Harness::Opencode
+        .value_flags()
+        .iter()
+        .map(|(f, _)| *f)
+        .chain([
+            "--continue",
+            "-c",
+            "--fork",
+            "--worktree",
+            "-w",
+            "--archived",
+            "--thinking",
+            "--auto",
+            "--help",
+            "-h",
+            "--version",
+            "-v",
+        ])
+        .collect();
+    flags
+        .iter()
+        .find(|(f, _)| !known.contains(&f.as_str()))
+        .map(|(f, _)| {
+            (
+                format!(
+                    "Error: Unrecognized flag: {} in command opencode run",
+                    f.trim_start_matches('-')
+                ),
+                1,
+            )
+        })
+}
+
 fn read_stdin() -> String {
     let mut text = String::new();
     let _ = std::io::stdin().read_to_string(&mut text);
@@ -256,6 +293,10 @@ pub fn main() -> u8 {
         return 0;
     }
     let (flags, mut positional) = split(harness, &args);
+    if let Some((message, code)) = unknown_flag(harness, &flags) {
+        eprintln!("{message}");
+        return code;
+    }
     if let Some((message, code)) = rejection(harness, &flags) {
         eprintln!("{message}");
         return code;
@@ -313,7 +354,9 @@ pub fn main() -> u8 {
     };
 
     let (prompt, via) = match harness {
-        Harness::Claude | Harness::Codex if positional.is_empty() || positional == ["-"] => {
+        Harness::Claude | Harness::Codex | Harness::Opencode
+            if positional.is_empty() || positional == ["-"] =>
+        {
             (read_stdin(), "stdin")
         }
         _ => (positional.join(" "), "argument"),
@@ -552,7 +595,7 @@ fn render(req: &Request, format: Format, reply: &Reply, started: std::time::Inst
                         perform(step, &req.cwd);
                         continue;
                     }
-                    Step::Shell(c) => ("bash", json!({"command": c})),
+                    Step::Shell(c) => ("shell", json!({"command": c})),
                     Step::Write { path, .. } => ("write", json!({"filePath": path})),
                 };
                 let (output, _) = perform(step, &req.cwd);

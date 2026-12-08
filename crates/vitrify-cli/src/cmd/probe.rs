@@ -159,6 +159,12 @@ fn probe_harness(
             rec.version = Some(v);
         }
     }
+    // A profile written for the other OpenCode major still runs: 1.x takes
+    // `--variant`, 2.x takes `--model provider/model#variant`.
+    let mut profile = profile.clone();
+    if kind == Kind::Opencode {
+        profile.adapt_opencode(rec.version.as_deref());
+    }
 
     let headless: Vec<String> = kind.headless().iter().map(|s| s.to_string()).collect();
     let mut failures = Vec::new();

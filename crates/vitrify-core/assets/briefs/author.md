@@ -32,8 +32,8 @@ Authoring is where the thinking goes. A run generates every unit at once, each i
 1. `vitrify new tdd <slug>` writes the template and prints its path.
 2. Fill §1 to §6 from the PRD and the interview: goals with their numbers and explicit non-goals; every component, and every edge that crosses a component boundary, named; exact schemas, interfaces and error codes; thresholds as numbers; which other scopes' code this one reads; rejected alternatives with their reasons.
 3. Run the readiness checklist at the end of `vitrify schema tdd`, line by line. Sharpen what fails.
-4. Set `status: In Review` and hand the TDD to the human: its path, the decisions it makes, and its open questions. Revise it as they say.
-5. Set `status: Approved` only when the human says it is approved. Never on your own judgment.
+4. {{approval:review}}
+5. {{approval:signoff}}
 
 Derive the SDD from the Approved TDD. If the human later changes the TDD, the SDD follows it.
 
@@ -96,6 +96,6 @@ Derive the SDD from the Approved TDD. If the human later changes the TDD, the SD
 
 Report to the human: the TDD's path and that it is Approved; the SDD's path, units and contracts; open questions and the units they block; the `vitrify plan` output. Then start the run by `vitrify brief run`, if the human asked for a build; otherwise say it is ready.
 
-Hand back to the human: approval of the TDD; every design decision and open question; machine setup (`vitrify init`, `vitrify probe`); settings.
+Hand back to the human: {{approval:author_handback}}every design decision and open question; machine setup (`vitrify init`, `vitrify probe`); settings.
 
-Never: set `status: Approved` without the human's word; write code a unit owns; edit `state.json`; leave a choice open outside an `OPEN(Q-###)`.
+Never: {{approval:author_never}}; write code a unit owns; edit `state.json`; leave a choice open outside an `OPEN(Q-###)`.

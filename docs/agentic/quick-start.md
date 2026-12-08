@@ -1,8 +1,8 @@
 # Quick start: working through a coding agent
 
 For people who want a coding agent (Claude Code, Codex or OpenCode) to write the specs with them
-and run the build. You set the machine up, answer the agent's questions, and approve the design;
-the agent does the rest. To write specs yourself instead, see
+and run the build. You set the machine up, answer the agent's questions, and approve the design
+decisions; the agent does the rest. To write specs yourself instead, see
 [human/quick-start.md](../human/quick-start.md).
 
 ## What you need
@@ -65,14 +65,18 @@ The agent asks; you decide. Expect these moments:
 | When | The agent hands you | You |
 |---|---|---|
 | the interview | rounds of at most five questions, with options and a recommendation | answer, or say you cannot yet |
-| the TDD is ready | its path, the decisions it makes, its open questions | review it, ask for changes, and say "approved" when it is |
+| the TDD is ready (default) | its path, the decisions it makes, its open questions | review it, ask for changes, and say "approved" when it is |
 | the SDD is ready | its units, contracts, open questions and the `vitrify plan` output | check the plan matches what you meant; say "build it" |
 | a run blocks | each question a session raised, or an environment cause | answer the question, or fix the machine |
 | setup is needed | an error naming `vitrify init` or `vitrify probe` | run it yourself |
 | a setting matters | a suggestion such as a higher `run.workers` | change `~/.vitrify/config.toml`, or the repository's `.vitrify/config.toml`, if you agree |
 
-Only you approve a TDD. The agent sets `status: Approved` when you say so, never on its own
-judgment. While a TDD is not Approved, its SDDs do not build.
+By default, only you approve a TDD. The agent sets `status: Approved` when you say so, never on
+its own judgment. To delegate that sign-off, set `authoring.approval = "agent"` in
+`.vitrify/config.toml` or the home file: the agent then sets `Approved` itself once every line of
+the readiness checklist at the end of `vitrify schema tdd` passes except `status is Approved`, and
+otherwise sharpens the failing line. The interview and design authority stay yours in either mode.
+While a TDD is not Approved, its SDDs do not build.
 
 ## 5. The run
 

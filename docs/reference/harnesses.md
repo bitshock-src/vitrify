@@ -25,9 +25,10 @@ that the probe recorded as working. A harness is working when it was found, its 
 answered, and every role ran.
 
 **What this release was checked against.** The Claude Code spellings and profiles were checked
-against Claude Code 2.1.332. The Codex and OpenCode spellings and profiles are researched, not
-checked on a machine with those CLIs installed: `vitrify probe` checks them on the machine that
-runs them, so a flag your version rejects fails there, naming the table to fix, and not in a run.
+against Claude Code 2.1.332, and the OpenCode ones against OpenCode 2.4.6. The Codex spellings
+and profiles are researched, not checked on a machine with that CLI installed: `vitrify probe`
+checks them on the machine that runs them, so a flag your version rejects fails there, naming the
+table to fix, and not in a run.
 
 ## Roles
 
@@ -76,15 +77,21 @@ session from running commands.
 
 ### OpenCode
 
-`model_flag = ["--model", "{model}"]`, `effort_flag = ["--variant", "{effort}"]`. Models are
-`provider/model`: pick a provider you have credentials for. Permissions are OpenCode's own JSON,
-set for each role in `env`:
+`model_flag = ["--model", "{model}"]`, `effort_flag = ["--model", "{model}#{effort}"]`. Models are
+`provider/model`: pick a provider you have credentials for. OpenCode 2.x takes the effort as a
+variant in the same argument, `provider/model#variant` (there is no `--variant` flag), so the
+effort flag contains `{model}` and replaces the model flag when a role sets an effort.
+
+The defaults use `opencode/deepseek-v4.1-flash-free`, OpenCode's free open-weight DeepSeek V4.1
+Flash, so `vitrify init` works without a paid provider; its variants are `low`, `high` and `max`.
+For stronger sessions, pick a model your account can reach, such as `opencode/kimi-k3.1-pro` or
+`opencode/glm-5.3`. Permissions are OpenCode's own JSON, set for each role in `env`:
 
 | Role | Model | Effort | `OPENCODE_PERMISSION` |
 |---|---|---|---|
-| `generate` | `anthropic/claude-opus-5-5` | `medium` | `{"edit":"allow","bash":"deny","webfetch":"deny"}` |
-| `repair` | `anthropic/claude-opus-5-5` | `high` | `{"edit":"allow","bash":"allow","webfetch":"deny"}` |
-| `judge` | `anthropic/claude-opus-5-5` | `xhigh` | `{"edit":"deny","bash":"deny","webfetch":"deny"}` |
+| `generate` | `opencode/deepseek-v4.1-flash-free` | `low` | `{"edit":"allow","bash":"deny","webfetch":"deny"}` |
+| `repair` | `opencode/deepseek-v4.1-flash-free` | `high` | `{"edit":"allow","bash":"allow","webfetch":"deny"}` |
+| `judge` | `opencode/deepseek-v4.1-flash-free` | `max` | `{"edit":"deny","bash":"deny","webfetch":"deny"}` |
 
 ## What init and probe check
 

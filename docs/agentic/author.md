@@ -42,9 +42,9 @@ open later is decided by each coding session separately.
 
 ### 3. The TDD
 
-The agent writes the TDD with `vitrify new tdd <slug>`, checks it against the readiness checklist
-of `vitrify schema tdd`, sets `status: In Review` and hands it to you: its path, the decisions it
-makes and its open questions.
+The agent writes the TDD with `vitrify new tdd <slug>` and checks it against the readiness
+checklist of `vitrify schema tdd`. With the default `authoring.approval = "human"`, it sets
+`status: In Review` and hands it to you: its path, the decisions it makes and its open questions.
 
 **Review** it as a design. This is where your review matters most. Look for:
 
@@ -54,8 +54,11 @@ makes and its open questions.
 - rejected alternatives with their reasons, so nobody reopens them later.
 
 Ask for changes until it is right, then tell the agent it is approved. Only then does it set
-`status: Approved`. [../human/write-a-tdd.md](../human/write-a-tdd.md) describes a good TDD
-section by section.
+`status: Approved`. With `authoring.approval = "agent"` in `.vitrify/config.toml` or the home file,
+the agent instead sets `status: Approved` itself once every line of the readiness checklist passes
+except `status is Approved`; if any other line fails, it sharpens that line rather than approve.
+The interview and design authority stay yours in either mode.
+[../human/write-a-tdd.md](../human/write-a-tdd.md) describes a good TDD section by section.
 
 ### 4. The SDD
 
@@ -90,13 +93,15 @@ for you: settings are yours.
 
 ### 6. Hand-off
 
-The agent reports the TDD's path and that you approved it, the SDD's path, units and contracts,
-the open questions and the units they block, and the plan. If you asked for a build, it starts the
-run next ([build.md](build.md)); otherwise it says the spec is ready.
+The agent reports the TDD's path and whether you or it approved the TDD, the SDD's path, units and
+contracts, the open questions and the units they block, and the plan. If you asked for a build, it
+starts the run next ([build.md](build.md)); otherwise it says the spec is ready.
 
 ## What the agent never does
 
-- set a TDD to Approved without your word;
+- with `authoring.approval = "human"` (the default), set a TDD to Approved without your word;
+- with `authoring.approval = "agent"`, set a TDD to Approved before every readiness-checklist line
+  but `status is Approved` passes;
 - write code a unit owns, or edit a `state.json`;
 - leave a choice open outside an `OPEN(Q-###)` question;
 - run `vitrify init` or `vitrify probe`, or change your settings.

@@ -13,7 +13,7 @@ Not for: a new scope (`vitrify brief author`), or starting and watching the run 
 
 1. Find the SDDs the change touches: `git ls-files '*sdd.md'`, and each one's `scope_roots`. A change outside every scope is new scope: `vitrify brief author`.
 2. A Draft SDD has never been built: edit it freely, then lint.
-3. A change to the design starts with the TDD. Set its `status: In Review`, interview the human in rounds of **at most five questions**, each aimed at a TDD section the change leaves open, and write the answers into the sections they decide. Set `status: Approved` only when the human says it is approved. While the TDD is not Approved its Active SDDs do not build, so the commit of step 6 holds the TDD Approved.
+3. A change to the design starts with the TDD. Set its `status: In Review`, interview the human in rounds of **at most five questions**, each aimed at a TDD section the change leaves open, and write the answers into the sections they decide. {{approval:signoff}} While the TDD is not Approved its Active SDDs do not build, so the commit of step 6 holds the TDD Approved.
 4. A local choice the TDD leaves to the SDD needs no revision: record it as a `D-###` in `decisions.md`.
 
 ## 2. Edit in place
@@ -71,6 +71,6 @@ Code edited by hand with no spec edit needs no stamp: the run tests it, with tha
 2. If `vitrify status` shows a run in progress, wait for it to end first: a run builds the commit it started from; a commit made during it is merged at publish, and an SDD whose inputs or spec it changed is tested again first.
 3. Start one run: `vitrify brief run`.
 
-Hand back to the human: every design decision and answer; the TDD's approval; machine setup (`vitrify init`, `vitrify probe`); settings.
+Hand back to the human: every design decision and answer; {{approval:change_handback}}machine setup (`vitrify init`, `vitrify probe`); settings.
 
-Never: edit `state.json` by hand; stamp to skip a behavior change; commit a change piece by piece; set a TDD Approved without the human's word.
+Never: edit `state.json` by hand; stamp to skip a behavior change; commit a change piece by piece; {{approval:change_never}}.

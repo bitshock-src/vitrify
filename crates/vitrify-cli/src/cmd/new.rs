@@ -66,7 +66,7 @@ fn new_tdd(cwd: &Path, vars: &TemplateVars<'_>) -> anyhow::Result<u8> {
     )?;
     println!("{}", shown(cwd, &path));
     eprintln!(
-        "next: fill {} per `vitrify schema tdd`; once a human has approved it, vitrify new sdd {}",
+        "next: fill {} per `vitrify schema tdd`; once it is Approved under `authoring.approval` (\"human\" by default, or \"agent\"), vitrify new sdd {}",
         shown(cwd, &path),
         vars.slug
     );
