@@ -6,5 +6,3 @@
   count is followed by its noun, singular for exactly 1. Affects U-002.
 
 ## Questions
-
-None.

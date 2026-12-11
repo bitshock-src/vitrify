@@ -2,7 +2,7 @@
 //!
 //! ```json
 //! {
-//!   "format": 3,
+//!   "format": 4,
 //!   "test": {
 //!     "key": "77aa01f3b9c2",
 //!     "run": "run-20261127T101500Z-p4242",
@@ -10,6 +10,7 @@
 //!   },
 //!   "units": {
 //!     "U-004": {
+//!       "blocked": ["Q-012", "Q-013"],
 //!       "code": "a1b2c3d4e5f6",
 //!       "trace": {
 //!         "C-001": "77de10…",
@@ -24,13 +25,16 @@
 //! - `units.<id>.trace`: the files the unit's code was generated from, as
 //!   full git blob ids, keyed as [`crate::hash::trace`] describes.
 //! - `units.<id>.code`: the unit's code hash when its SDD last passed.
-//! - `units.<id>.blocked`: an open question a session raised.
+//! - `units.<id>.blocked`: the questions a session raised, each a `Q-###`
+//!   of the SDD's `decisions.md`. The unit is parked while any of them is
+//!   open and its trace matches.
 //! - `test`: the SDD's test key at its last passing test pass, the run that
 //!   recorded it, and how long the pass took in whole seconds.
 //!
 //! [`State::to_json`] writes sorted keys, two-space indents and a final
 //! newline, so the same state is always the same bytes. A key that is not
-//! part of the format is refused on parse.
+//! part of the format is refused on parse, and so is another format: an
+//! older file is refused before its shape is read, naming the fix.
 
 use std::collections::BTreeMap;
 
@@ -40,7 +44,7 @@ use serde::{Deserialize, Serialize};
 pub type Trace = BTreeMap<String, String>;
 
 /// The format number this crate reads and writes.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 
 /// The test record of an SDD's last passing test pass.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,9 +62,9 @@ pub struct TestRecord {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UnitRecord {
-    /// An open question a session raised.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocked: Option<String>,
+    /// The questions a session raised, each `Q-###`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<String>,
     /// The code hash when the SDD last passed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -71,7 +75,7 @@ pub struct UnitRecord {
 
 impl UnitRecord {
     fn is_empty(&self) -> bool {
-        self.blocked.is_none() && self.code.is_none() && self.trace.is_none()
+        self.blocked.is_empty() && self.code.is_none() && self.trace.is_none()
     }
 }
 
@@ -122,19 +126,30 @@ fn short_hash(s: &str) -> bool {
 impl State {
     /// Parses and checks a `state.json` text.
     pub fn parse(text: &str) -> Result<State, StateError> {
-        let st: State = serde_json::from_str(text).map_err(|e| StateError {
+        let json = |e: serde_json::Error| StateError {
             line: (e.line() > 0).then_some(e.line()),
             message: e.to_string(),
-        })?;
+        };
+        let value: serde_json::Value = serde_json::from_str(text).map_err(json)?;
         let bad = |message: String| {
             Err(StateError {
                 line: None,
                 message,
             })
         };
-        if st.format != FORMAT {
-            return bad(format!("format {} is not {FORMAT}", st.format));
+        // the format first: an older file's shape is not this one's
+        match value.get("format").and_then(serde_json::Value::as_u64) {
+            Some(f) if f == u64::from(FORMAT) => {}
+            Some(f) if f < u64::from(FORMAT) => {
+                return bad(format!(
+                    "`state.json` is format {f}; this vitrify reads format {FORMAT}"
+                ));
+            }
+            Some(f) => return bad(format!("format {f} is not {FORMAT}")),
+            None => return bad("`format` is missing or not a number".to_string()),
         }
+        // read again from the text, so a shape error names its line
+        let st: State = serde_json::from_str(text).map_err(json)?;
         if let Some(t) = &st.test
             && !short_hash(&t.key)
         {
@@ -154,10 +169,10 @@ impl State {
                     "units.{id}.code `{c}` is not 12 lowercase hex characters"
                 ));
             }
-            if let Some(q) = &u.blocked
-                && !crate::spec::is_id(q, "Q")
-            {
-                return bad(format!("units.{id}.blocked `{q}` is not Q-###"));
+            for q in &u.blocked {
+                if !crate::spec::is_id(q, "Q") {
+                    return bad(format!("units.{id}.blocked `{q}` is not Q-###"));
+                }
             }
             for (k, oid) in u.trace.iter().flatten() {
                 if !hex(oid) {
@@ -206,9 +221,9 @@ impl State {
         self.test = Some(record);
     }
 
-    /// Records the question a unit is blocked on, or clears it with `None`.
-    pub fn set_blocked(&mut self, id: &str, question: Option<String>) {
-        self.edit(id, |r| r.blocked = question);
+    /// Records the questions a unit is parked on; an empty list clears them.
+    pub fn set_blocked(&mut self, id: &str, questions: Vec<String>) {
+        self.edit(id, |r| r.blocked = questions);
     }
 
     /// Drops the records of units not in `ids`.
@@ -241,7 +256,7 @@ mod tests {
         s.set_trace("U-004", trace.clone());
         s.set_code("U-004", "a1b2c3d4e5f6");
         s.set_trace("U-006", trace);
-        s.set_blocked("U-006", Some("Q-004".into()));
+        s.set_blocked("U-006", vec!["Q-004".into(), "Q-005".into()]);
         s
     }
 
@@ -251,7 +266,7 @@ mod tests {
         assert_eq!(
             text,
             r#"{
-  "format": 3,
+  "format": 4,
   "test": {
     "key": "77aa01f3b9c2",
     "run": "run-20261127T101500Z-p4242",
@@ -268,7 +283,10 @@ mod tests {
       }
     },
     "U-006": {
-      "blocked": "Q-004",
+      "blocked": [
+        "Q-004",
+        "Q-005"
+      ],
       "trace": {
         "C-001": "77de10",
         "payments:C-004": "c41a7b",
@@ -283,17 +301,17 @@ mod tests {
         assert_eq!(State::parse(&text), Ok(sample()));
         assert_eq!(
             State::default().to_json(),
-            "{\n  \"format\": 3,\n  \"units\": {}\n}\n"
+            "{\n  \"format\": 4,\n  \"units\": {}\n}\n"
         );
     }
 
     #[test]
     fn helpers_edit_and_drop_records() {
         let mut s = sample();
-        s.set_blocked("U-006", None);
-        assert!(s.unit("U-006").is_some_and(|u| u.blocked.is_none()));
-        s.set_blocked("U-009", Some("Q-001".into()));
-        s.set_blocked("U-009", None);
+        s.set_blocked("U-006", Vec::new());
+        assert!(s.unit("U-006").is_some_and(|u| u.blocked.is_empty()));
+        s.set_blocked("U-009", vec!["Q-001".into()]);
+        s.set_blocked("U-009", Vec::new());
         assert!(s.unit("U-009").is_none());
         s.retain_units(["U-004"]);
         assert_eq!(s.units.keys().collect::<Vec<_>>(), vec!["U-004"]);
@@ -303,30 +321,35 @@ mod tests {
     fn refuses_bad_shapes_clearly() {
         let cases = [
             ("{", "EOF while parsing"),
-            ("{\"format\": 2}", "format 2 is not 3"),
-            ("{\"format\": 3, \"extra\": 1}", "unknown field `extra`"),
             (
-                "{\"format\": 3, \"test\": {\"key\": \"XYZ\", \"run\": \"r\", \"seconds\": 1}}",
+                "{\"format\": 3, \"units\": {\"U-001\": {\"blocked\": \"Q-001\"}}}",
+                "`state.json` is format 3; this vitrify reads format 4",
+            ),
+            ("{\"format\": 5}", "format 5 is not 4"),
+            ("{\"units\": {}}", "`format` is missing"),
+            ("{\"format\": 4, \"extra\": 1}", "unknown field `extra`"),
+            (
+                "{\"format\": 4, \"test\": {\"key\": \"XYZ\", \"run\": \"r\", \"seconds\": 1}}",
                 "test.key `XYZ`",
             ),
             (
-                "{\"format\": 3, \"units\": {\"U-1\": {}}}",
+                "{\"format\": 4, \"units\": {\"U-1\": {}}}",
                 "`U-1` is not U-###",
             ),
             (
-                "{\"format\": 3, \"units\": {\"U-001\": {\"code\": \"abc\"}}}",
+                "{\"format\": 4, \"units\": {\"U-001\": {\"code\": \"abc\"}}}",
                 "units.U-001.code",
             ),
             (
-                "{\"format\": 3, \"units\": {\"U-001\": {\"blocked\": \"x\"}}}",
+                "{\"format\": 4, \"units\": {\"U-001\": {\"blocked\": [\"x\"]}}}",
                 "units.U-001.blocked",
             ),
             (
-                "{\"format\": 3, \"units\": {\"U-001\": {\"trace\": {\"unit\": \"ZZ\"}}}}",
+                "{\"format\": 4, \"units\": {\"U-001\": {\"trace\": {\"unit\": \"ZZ\"}}}}",
                 "units.U-001.trace.unit",
             ),
             (
-                "{\"format\": 3, \"units\": {\"U-001\": {\"status\": \"Built\"}}}",
+                "{\"format\": 4, \"units\": {\"U-001\": {\"status\": \"Built\"}}}",
                 "unknown field `status`",
             ),
         ];
@@ -335,7 +358,7 @@ mod tests {
             assert!(e.message.contains(want), "{text}: {}", e.message);
         }
         assert_eq!(
-            State::parse("{\n\"format\": 3,\n\"units\": 7}")
+            State::parse("{\n\"format\": 4,\n\"units\": 7}")
                 .unwrap_err()
                 .line,
             Some(3)

@@ -1,7 +1,7 @@
 ---
 sdd: calc
 title: calc — exact rational expression evaluator
-schema_version: 3.0
+schema_version: 4.0
 status: Active
 tdd: ../../docs/tdd/calc.md
 scope_roots: [calc/, tests/]
@@ -13,6 +13,7 @@ commands:
   build: python3 -m compileall -q calc tests
   lint: python3 -m unittest tests.test_style
   test: python3 -m unittest discover -s tests -t .
+  check: python3 -m py_compile
 ---
 
 # calc
@@ -34,9 +35,10 @@ test; each unit's Verification row runs the acceptance module that proves it.
   only.
 - This SDD is self-contained: every unit is buildable offline from its reading set and the
   repository. External links are provenance, never required reading.
-- **The acceptance suite is law.** Every file under `tests/` is pre-written: no unit owns it and
-  no implementation changes it (TDD §3.4). A failing acceptance test is an implementation defect.
-  An acceptance test believed to be wrong is a question for the author, never an edit.
+- Every file under `tests/` is pre-written, because the acceptance suite fixes the behavior
+  before any code exists (TDD §3.4): no unit owns it and no implementation changes it. A failing
+  acceptance test is an implementation defect; an acceptance test believed to be wrong is a
+  question for the author, never an edit.
 - Every failure that crosses a unit boundary is the C-001 error; no other exception type crosses
   a contract surface (TDD §3.1). The one exception: constructing the C-001 error with an unknown
   code raises `ValueError`, as C-001 specifies.

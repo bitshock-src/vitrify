@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::events::{Event, EventLog, now_secs, now_utc};
-use super::report::Report;
+use super::events::{Event, EventLog, FORMAT, now_secs, now_utc};
+use super::report::{Report, RoleLine};
 use super::runs::{self, RunDir};
 use super::snapshot::{RunState, SddStatus, Snapshot};
 
@@ -18,6 +18,10 @@ pub struct RunInfo {
     pub mainline: String,
     pub remote: Option<String>,
     pub harness: String,
+    /// `repair`, or `handoff` for `vitrify run --handoff`.
+    pub mode: String,
+    /// Each role's model, effort, brief and tools.
+    pub roles: Vec<RoleLine>,
     pub workers: u32,
     pub jobs: u32,
     /// Every SDD of the run, with the phase it starts in.
@@ -44,6 +48,7 @@ impl Recorder {
         let _ = runs::prune(root, &job);
         let started = now_utc();
         let snapshot = Snapshot {
+            format: FORMAT,
             job: job.clone(),
             pid,
             process_groups: Vec::new(),
@@ -51,25 +56,32 @@ impl Recorder {
             ended: None,
             state: RunState::Running,
             exit: None,
+            mode: info.mode.clone(),
             mainline: info.mainline.clone(),
             remote: info.remote.clone(),
             harness: info.harness.clone(),
+            roles: info.roles.clone(),
             workers: info.workers,
             jobs: info.jobs,
             sdds: info.sdds,
             sessions: Vec::new(),
             failing: Vec::new(),
+            handoff: BTreeMap::new(),
+            work: None,
             report: None,
         };
         snapshot.write(&dir.snapshot())?;
         let mut log = EventLog::open(&dir.events())?;
         log.append(Event::RunStarted {
+            format: FORMAT,
             job,
             pid,
             base: info.base,
             mainline: info.mainline,
             remote: info.remote,
             harness: info.harness,
+            mode: info.mode,
+            roles: info.roles,
             workers: info.workers,
             jobs: info.jobs,
         })?;
@@ -113,6 +125,7 @@ impl Recorder {
         let figures = report.as_ref().map(|r| r.figures.clone());
         self.snapshot.state = state;
         self.snapshot.exit = Some(exit);
+        self.snapshot.work = report.as_ref().and_then(|r| r.work.clone());
         self.snapshot.ended = Some(now_utc());
         self.snapshot.process_groups.clear();
         self.snapshot.sessions.clear();

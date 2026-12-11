@@ -408,7 +408,7 @@ mod tests {
         let (f, p) = fm(concat!(
             "sdd: checkout-core   # the slug\n",
             "title: \"Checkout: core\"\n",
-            "schema_version: 3.0\n",
+            "schema_version: 4.0\n",
             "scope_roots: [src/checkout/, 'tests/checkout/']\n",
             "depends_on: []\n",
             "owns:\n",
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(p, vec![]);
         assert_eq!(f.str("sdd"), Some("checkout-core"));
         assert_eq!(f.str("title"), Some("Checkout: core"));
-        assert_eq!(f.str("schema_version"), Some("3.0"));
+        assert_eq!(f.str("schema_version"), Some("4.0"));
         assert_eq!(
             f.list("scope_roots").unwrap(),
             vec!["src/checkout/", "tests/checkout/"]

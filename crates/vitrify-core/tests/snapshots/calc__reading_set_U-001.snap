@@ -9,9 +9,10 @@ expression: "sets[\"U-001\"].render()"
   only.
 - This SDD is self-contained: every unit is buildable offline from its reading set and the
   repository. External links are provenance, never required reading.
-- **The acceptance suite is law.** Every file under `tests/` is pre-written: no unit owns it and
-  no implementation changes it (TDD §3.4). A failing acceptance test is an implementation defect.
-  An acceptance test believed to be wrong is a question for the author, never an edit.
+- Every file under `tests/` is pre-written, because the acceptance suite fixes the behavior
+  before any code exists (TDD §3.4): no unit owns it and no implementation changes it. A failing
+  acceptance test is an implementation defect; an acceptance test believed to be wrong is a
+  question for the author, never an edit.
 - Every failure that crosses a unit boundary is the C-001 error; no other exception type crosses
   a contract surface (TDD §3.1). The one exception: constructing the C-001 error with an unknown
   code raises `ValueError`, as C-001 specifies.
@@ -65,14 +66,18 @@ consumes: [C-001]
   `CalcError` is constructed with a `code` not in `CODES`, THEN THE SYSTEM SHALL raise
   `ValueError`, not `CalcError`.
 
-## Implementation
+## Constraints
 
-- Create `calc/errors.py` implementing C-001 exactly: define `CODES` first, then `CalcError`.
+- Export exactly `CODES` and `CalcError` from `calc/errors.py`, and nothing else: every other unit
+  imports this module, and C-001 is its whole surface.
+
+## Approach
+
+- Define `CODES` first, then `CalcError`.
 - In the constructor: validate `code` against `CODES` and raise `ValueError` naming the bad code
   (R4); call `super().__init__(message)` so standard exception rendering carries the message (R3);
   then bind the `code`, `message` and `pos` attributes (R2).
-- Export exactly `CODES` and `CalcError`; add nothing else to the module surface (C-001).
-- No imports are required.
+- No imports are needed.
 - The pre-written `tests/test_errors.py` checks this unit.
 
 ## Verification

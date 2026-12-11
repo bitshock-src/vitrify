@@ -1,8 +1,8 @@
 //! The synthetic benchmark's repositories: SDD graphs with units, owned
 //! files, a reference solution, contracts, and commands that are `sleep`s,
-//! shaped like two recorded runs and one large repository (plan §13).
+//! shaped like two recorded runs and one large repository.
 //!
-//! A shape is written in schema 3.0 into a temporary directory laid out like
+//! A shape is written in schema 4.0 into a temporary directory laid out like
 //! a fixture (`repo/`, `reference/`, `defects/<kind>/`), so
 //! [`crate::support::Env::fixture`] takes it by its absolute path. Every
 //! unit's code is committed as it stood before the recorded change, and
@@ -687,7 +687,7 @@ fn write_sdd(shape: &Shape, s: &SddShape, repo: &Path, scale: f64) {
         &format!("! grep -rl DEFECT {root}"),
     );
     let mut md = format!(
-        "---\nsdd: {slug}\ntitle: {slug} — synthetic records\nschema_version: 3.0\n\
+        "---\nsdd: {slug}\ntitle: {slug} — synthetic records\nschema_version: 4.0\n\
          status: Active\ntdd: ../../docs/tdd/bench.md\nscope_roots: [{root}]\n\
          depends_on: [{deps}]\ninputs: []\n{tests}commands:\n  bootstrap: {bootstrap}\n\
          \x20 build: {build}\n  lint: {lint}\n  test: {test}\n---\n\n# {slug}\n\n## Overview\n\n\
@@ -784,7 +784,7 @@ fn unit_text(
             uid(n)
         );
     }
-    t.push_str("\n## Implementation\n\n");
+    t.push_str("\n## Approach\n\n");
     for f in &files {
         let _ = writeln!(t, "- Create `{f}` holding one record line.");
     }

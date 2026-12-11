@@ -17,7 +17,7 @@ fn tree() -> Clap {
 }
 
 /// Each command and the brief its help ends with.
-const PROCEDURES: [(&str, &str); 10] = [
+const PROCEDURES: [(&str, &str); 15] = [
     ("init", "author"),
     ("probe", "author"),
     ("brief", "<task>"),
@@ -28,6 +28,11 @@ const PROCEDURES: [(&str, &str); 10] = [
     ("stamp", "change"),
     ("run", "run"),
     ("status", "run"),
+    ("repair", "run"),
+    ("edit", "run"),
+    ("land", "run"),
+    ("check", "generate"),
+    ("note", "generate"),
 ];
 
 fn long_help(name: &str) -> String {
@@ -118,7 +123,7 @@ fn the_root_help_names_both_entry_points_and_every_command_once() {
     let listed: Vec<&str> = text
         .lines()
         .filter_map(|l| {
-            ["Machine ", "Author ", "Build ", "Agents "]
+            ["Machine ", "Author ", "Build ", "Session ", "Agents "]
                 .iter()
                 .find_map(|h| l.strip_prefix(h))
         })
@@ -135,7 +140,7 @@ fn the_root_help_names_both_entry_points_and_every_command_once() {
     names.sort_unstable();
     shown.sort_unstable();
     assert_eq!(shown, names, "the commands the root help lists");
-    assert_eq!(names.len(), 10);
+    assert_eq!(names.len(), PROCEDURES.len());
 }
 
 #[test]
@@ -162,7 +167,7 @@ fn every_command_says_what_it_reads_writes_and_prints_and_how_it_exits() {
                 && at("Prints:") < at("Exit status:"),
             "vitrify {name}: blocks out of order"
         );
-        // every exit status the plan gives a command is named
+        // every command's help names its exit statuses
         assert!(help.contains("Exit status: 0"), "vitrify {name}");
     }
 }

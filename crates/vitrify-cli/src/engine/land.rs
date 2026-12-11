@@ -99,7 +99,7 @@ pub fn land(
         state.set_trace(&unit.unit, trace);
         // the landing answers for the unit, so the resolved question it was
         // parked on stops counting as a reason it needs code
-        state.set_blocked(&unit.unit, None);
+        state.set_blocked(&unit.unit, Vec::new());
         let mut b = ctx.repo.commit_builder(Some(&work))?;
         b.apply(&kept);
         b.put_bytes(&state_path, TreeEntry::FILE, state.to_json().into_bytes());
@@ -111,6 +111,8 @@ pub fn land(
         move_work(ctx.repo, &head, Some(&work))?;
         g.work = head.clone();
         g.seq += 1;
+        // the unit's work is on the work branch now, so its kept work goes
+        let _ = ctx.repo.delete_ref(&super::partial::unit_ref(unit), None);
         // a merge of mainline replaces the model under this lock, so the
         // model now is the one whose spec files `head` has
         (head, g.seq, ctx.model())
@@ -121,8 +123,138 @@ pub fn land(
         head,
         seq,
         changed: !files.is_empty(),
+        units: if files.is_empty() {
+            Vec::new()
+        } else {
+            vec![unit.clone()]
+        },
         files,
         dropped: dropped.iter().map(|c| c.path().to_string()).collect(),
+        conflicts: Vec::new(),
+        facts,
+    })
+}
+
+/// Lands what a repair of the whole SDD `slug` changed in its worktree
+/// `wt`, checked out at `base`: each changed path a unit of `scope` (the SDD
+/// and its upstream SDDs) owns lands, and each unit whose paths landed has
+/// its current trace recorded, since a repair meets the current spec. Every
+/// other changed path is dropped. A path another landing changed on the
+/// work branch since `base` is a conflict and does not land either, so one
+/// landing never overwrites another. One commit, `vitrify: repair calc
+/// (U-003, payments:U-001)`; none when nothing lands.
+pub fn land_scope(
+    ctx: &RepoCtx,
+    slug: &str,
+    scope: &[String],
+    wt: &Path,
+    base: &Oid,
+) -> Result<LandOutput> {
+    let model = ctx.model();
+    let changes = ctx.repo.worktree(wt)?.changes()?;
+    let in_scope: Vec<(&Sdd, &Unit)> = scope
+        .iter()
+        .filter_map(|s| model.sdd(s).filter(|s| s.is_supported()))
+        .flat_map(|s| s.units.iter().map(move |u| (s, u)))
+        .collect();
+    let mut kept: Vec<(Change, UnitRef)> = Vec::new();
+    let mut dropped: Vec<String> = Vec::new();
+    for c in changes {
+        match in_scope.iter().find(|(_, u)| landable(&model, u, c.path())) {
+            Some((s, u)) => {
+                let owner = UnitRef::new(&s.slug, &u.id);
+                kept.push((c, owner));
+            }
+            None => dropped.push(c.path().to_string()),
+        }
+    }
+    let mut g = ctx.guard();
+    let work = g.work.clone();
+    let moved: BTreeSet<String> = if work == *base {
+        BTreeSet::new()
+    } else {
+        ctx.repo.changed_paths(base, &work)?.into_iter().collect()
+    };
+    let (conflicted, kept): (Vec<_>, Vec<_>) = kept
+        .into_iter()
+        .partition(|(c, _)| moved.contains(c.path()));
+    let conflicts: Vec<String> = conflicted
+        .iter()
+        .map(|(c, _)| c.path().to_string())
+        .collect();
+    let mut units: Vec<UnitRef> = kept.iter().map(|(_, u)| u.clone()).collect();
+    units.sort();
+    units.dedup();
+    if kept.is_empty() {
+        let seq = g.seq;
+        drop(g);
+        // the session is done: nothing of its work is kept for the next
+        let _ = ctx.repo.delete_ref(&super::partial::sdd_ref(slug), None);
+        return Ok(LandOutput {
+            head: work,
+            seq,
+            files: Vec::new(),
+            dropped,
+            conflicts,
+            units,
+            changed: false,
+            facts: TreeFacts::default(),
+        });
+    }
+    let mut b = ctx.repo.commit_builder(Some(&work))?;
+    let changes: Vec<Change> = kept.iter().map(|(c, _)| c.clone()).collect();
+    b.apply(&changes);
+    let mut parent_base = work.clone();
+    let mut by_sdd: BTreeMap<&str, Vec<&UnitRef>> = BTreeMap::new();
+    for u in &units {
+        by_sdd.entry(u.sdd.as_str()).or_default().push(u);
+    }
+    for (i, (s, us)) in by_sdd.iter().enumerate() {
+        let sdd = model.sdd(s).context("an SDD in scope went missing")?;
+        let path = spec_path(&sdd.dir, "state.json");
+        let (b0, state) = read_head(ctx.repo, &work, &path)?;
+        if i == 0 {
+            parent_base = b0;
+        }
+        let mut state = state.unwrap_or_default();
+        for u in us {
+            let (sdd, unit) = find_unit(&model, u)?;
+            state.set_trace(&u.unit, hash::trace(&model, sdd, unit));
+            state.set_blocked(&u.unit, Vec::new());
+        }
+        b.put_bytes(&path, TreeEntry::FILE, state.to_json().into_bytes());
+    }
+    let named: Vec<String> = units
+        .iter()
+        .map(|u| {
+            if u.sdd == slug {
+                u.unit.clone()
+            } else {
+                u.to_string()
+            }
+        })
+        .collect();
+    let head = b.commit(
+        &[&work],
+        &format!("vitrify: repair {slug} ({})", named.join(", ")),
+        &[(BASE_TRAILER, &parent_base)],
+    )?;
+    move_work(ctx.repo, &head, Some(&work))?;
+    g.work = head.clone();
+    g.seq += 1;
+    let seq = g.seq;
+    let _ = ctx.repo.delete_ref(&super::partial::sdd_ref(slug), None);
+    let specs = ctx.model();
+    drop(g);
+    let facts = facts_after(ctx, &specs, &head, seq)?;
+    Ok(LandOutput {
+        head,
+        seq,
+        files: changes.iter().map(|c| c.path().to_string()).collect(),
+        dropped,
+        conflicts,
+        units,
+        changed: true,
         facts,
     })
 }
@@ -259,16 +391,23 @@ pub(crate) fn facts_of(
 }
 
 /// The previous run's work branch, left after a `Blocked.` or interrupted
-/// run.
+/// run, or moved by `vitrify repair` and `vitrify land`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrevWork {
     pub head: Oid,
     /// The mainline commit it was built on.
     pub base: Oid,
-    /// The traces it landed: units whose trace in its `state.json` differs
-    /// from the one at its base.
+    /// The work it holds: units whose trace in its `state.json` differs
+    /// from the one at its base, and units whose owned files differ from
+    /// their base's (a repair or a hand fix of a unit whose trace did not
+    /// change), each with its trace on the branch.
     pub traces: BTreeMap<UnitRef, Trace>,
+    /// Of those, units a person fixed by hand (`vitrify land`).
+    pub hand_fixed: BTreeSet<UnitRef>,
 }
+
+/// The subject prefix of a hand fix's commit.
+pub const HAND_FIX: &str = "vitrify: hand fix ";
 
 /// The work branch an earlier run left, when there is one.
 pub fn previous_work(repo: &Repo) -> Result<Option<PrevWork>> {
@@ -283,6 +422,12 @@ pub fn previous_work(repo: &Repo) -> Result<Option<PrevWork>> {
         .map(|s| format!("{base}:{}", spec_path(&s.dir, "state.json")))
         .collect();
     let at_base = repo.blob_reader()?.read_many(&names)?;
+    // code that changed with no change of trace: a repair, a hand fix
+    let moved: Vec<String> = if base == head {
+        Vec::new()
+    } else {
+        repo.changed_paths(&base, &head)?
+    };
     let mut traces = BTreeMap::new();
     for (sdd, bytes) in sdds.into_iter().zip(at_base) {
         let before = bytes
@@ -291,12 +436,41 @@ pub fn previous_work(repo: &Repo) -> Result<Option<PrevWork>> {
             .unwrap_or_default();
         for (id, rec) in sdd.state.iter().flat_map(|s| s.units.iter()) {
             let Some(trace) = &rec.trace else { continue };
-            if before.unit(id).and_then(|r| r.trace.as_ref()) != Some(trace) {
+            let retraced = before.unit(id).and_then(|r| r.trace.as_ref()) != Some(trace);
+            let recoded = sdd
+                .unit(id)
+                .is_some_and(|u| moved.iter().any(|p| owns(u, p)));
+            if retraced || recoded {
                 traces.insert(UnitRef::new(&sdd.slug, id), trace.clone());
             }
         }
     }
-    Ok(Some(PrevWork { head, base, traces }))
+    let hand_fixed = hand_fixes(repo, &base, &head)?
+        .into_iter()
+        .filter(|u| traces.contains_key(u))
+        .collect();
+    Ok(Some(PrevWork {
+        head,
+        base,
+        traces,
+        hand_fixed,
+    }))
+}
+
+/// The units the hand fixes between `base` and `head` name in their
+/// subjects (`vitrify: hand fix calc:U-003, lib:U-001`).
+fn hand_fixes(repo: &Repo, base: &str, head: &str) -> Result<BTreeSet<UnitRef>> {
+    if base == head {
+        return Ok(BTreeSet::new());
+    }
+    let range = format!("{base}..{head}");
+    let out = repo.call(["log", "--format=%s", range.as_str()]).ok()?;
+    Ok(String::from_utf8_lossy(&out)
+        .lines()
+        .filter_map(|l| l.strip_prefix(HAND_FIX))
+        .flat_map(|l| l.split(", "))
+        .filter_map(|u| UnitRef::parse(u.trim()))
+        .collect())
 }
 
 /// The units the previous work branch supplies at mainline commit `head`,
@@ -530,6 +704,44 @@ pub(crate) fn landable(model: &spec::Repo, unit: &Unit, path: &str) -> bool {
                 || s.prewritten_tests.iter().any(|t| t == path)
                 || s.unmanaged.iter().any(|g| g.matches(path))
         })
+}
+
+/// Why a session whose scope is `scope` may not land `path`; `None` when
+/// a unit of the scope may.
+pub fn why_dropped(model: &spec::Repo, scope: &[UnitRef], path: &str) -> Option<String> {
+    for s in &model.sdds {
+        if in_bundle(&s.dir, path) {
+            return Some(format!(
+                "a spec file of {}: it changes through `vitrify brief change`",
+                s.slug
+            ));
+        }
+        if s.prewritten_tests.iter().any(|t| t == path) {
+            return Some(format!(
+                "a pre-written test of {}: no session changes it; one that disagrees with the spec is a question",
+                s.slug
+            ));
+        }
+        if s.unmanaged.iter().any(|g| g.matches(path)) {
+            return Some(format!("unmanaged in {}: no unit owns it", s.slug));
+        }
+    }
+    let in_scope = scope
+        .iter()
+        .any(|r| find_unit(model, r).is_ok_and(|(_, u)| owns(u, path)));
+    if in_scope {
+        return None;
+    }
+    let owner = model.sdds.iter().find_map(|s| {
+        s.units
+            .iter()
+            .find(|u| owns(u, path))
+            .map(|u| format!("{}:{}", s.slug, u.id))
+    });
+    Some(match owner {
+        Some(o) => format!("owned by {o}, outside what this session may change"),
+        None => "owned by no unit".to_string(),
+    })
 }
 
 /// `dir/name`, or `name` at the repository root.

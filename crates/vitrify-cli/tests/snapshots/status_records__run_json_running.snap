@@ -3,6 +3,7 @@ source: crates/vitrify-cli/tests/status_records.rs
 expression: snap.to_json().unwrap()
 ---
 {
+  "format": 2,
   "job": "run-20261127T101500Z-p4242",
   "pid": 4242,
   "process_groups": [
@@ -15,9 +16,11 @@ expression: snap.to_json().unwrap()
   "ended": null,
   "state": "running",
   "exit": null,
+  "mode": "repair",
   "mainline": "main",
   "remote": null,
   "harness": "claude",
+  "roles": [],
   "workers": 20,
   "jobs": 8,
   "sdds": {
@@ -47,5 +50,7 @@ expression: snap.to_json().unwrap()
       "log": ".vitrify/runs/x/tests/calc/1/test.log"
     }
   ],
+  "handoff": {},
+  "work": null,
   "report": null
 }

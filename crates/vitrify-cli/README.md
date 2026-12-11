@@ -5,9 +5,10 @@ agents.
 
 You write a technical design and derive from it a buildable spec: units of code, the exact
 contracts between them, and the commands that judge the result. `vitrify run` generates every unit
-at once in headless sessions of Claude Code, Codex or OpenCode, tests each spec once with its own
-commands, repairs failures from their output, and publishes to your mainline branch only what
-passes.
+at once in headless sessions of Claude Code, Codex or OpenCode, which check their own work, tests
+each spec once with its own commands, gives each failing spec a repair session that reads the
+whole failure (or, with `vitrify run --handoff`, hands it to your agent with a bundle), and
+publishes to your mainline branch only what passes.
 
 ```sh
 cargo install vitrify-cli --locked

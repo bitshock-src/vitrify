@@ -15,7 +15,7 @@ expression: r.render()
   blocked  a: cycle a → b → a
   blocked  b: cycle a → b → a
   blocked  c: upstream a is blocked
-  note     lib U-003: reading set 1.9 of 2.0 KiB
+  note     lib U-003: reading set 1.8 of 2.0 KiB
   note     app: `inputs` left out: any change outside the scope roots re-tests this SDD
   note     3 units need code and run.workers is 1: set run.workers to 3 to start them all at once
   graph    app → lib · a → b · b → a · c → a

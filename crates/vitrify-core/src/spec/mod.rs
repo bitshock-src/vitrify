@@ -1,4 +1,4 @@
-//! The SDD schema 3.0 model: discovery, front matter, SDDs, units, contracts,
+//! The SDD schema 4.0 model: discovery, front matter, SDDs, units, contracts,
 //! decisions and TDDs.
 //!
 //! [`discover`] reads one tree: every tracked `sdd.md` whose front matter has
@@ -11,7 +11,7 @@
 //! Parsing never fails the repository on one bad file. Each problem is a
 //! [`Diagnostic`] (path, line, message), kept on the SDD it belongs to or on
 //! the [`Repo`], for lint to report. An SDD whose `schema_version` is not
-//! `3.0` is recorded with its front matter and no bundle, so lint and run can
+//! `4.0` is recorded with its front matter and no bundle, so lint and run can
 //! refuse it by name.
 
 mod contract;
@@ -34,7 +34,7 @@ use crate::state::State;
 use crate::tree::{EntryKind, LoadError, ObjectLoader, Tree};
 
 /// The schema version this crate reads.
-pub const SCHEMA_VERSION: &str = "3.0";
+pub const SCHEMA_VERSION: &str = "4.0";
 
 /// A tracked file: its repository path and git blob id.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -81,6 +81,17 @@ pub struct Repo {
 }
 
 impl Repo {
+    /// A repository with no SDD in it.
+    pub fn empty() -> Repo {
+        Repo {
+            tree: Tree::default(),
+            sdds: Vec::new(),
+            tdds: BTreeMap::new(),
+            diagnostics: Vec::new(),
+            index: BTreeMap::new(),
+        }
+    }
+
     /// The SDD with this slug (the first, when two share it).
     pub fn sdd(&self, slug: &str) -> Option<&Sdd> {
         self.index.get(slug).map(|&i| &self.sdds[i])
@@ -293,7 +304,11 @@ pub fn discover(tree: Tree, loader: &mut dyn ObjectLoader) -> Result<Repo, LoadE
                     Err(e) => out.push(Diagnostic::new(
                         &f.path,
                         e.line,
-                        format!("state.json: {}", e.message),
+                        if e.message.starts_with("`state.json`") {
+                            e.message
+                        } else {
+                            format!("state.json: {}", e.message)
+                        },
                     )),
                 }
                 s.state_file = Some(f);

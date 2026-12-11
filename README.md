@@ -8,10 +8,14 @@ You write a technical design (a TDD) and derive from it a buildable spec (an SDD
 the exact contracts between them, and the commands that judge the result. `vitrify run` then:
 
 - **generates every unit at once**, each in its own headless session of Claude Code, Codex or
-  OpenCode, in a worktree outside your repository;
+  OpenCode, in a worktree outside your repository. A session has no time limit, and checks its own
+  work with `vitrify check` before it reports, where its harness can confine a shell to that tool;
 - **tests each SDD once per tree**, with the SDD's own commands, in a warm checkout;
-- **repairs from evidence**: a failure goes to the units that own it, and a repair session gets the
-  failure output;
+- **repairs from the whole failure**: a failing SDD gets one repair session, which reads every
+  failing step, the units the failure points to, and what earlier sessions tried, may fix the code
+  of the SDD and of the SDDs it depends on, and checks its fix the same way. With
+  `vitrify run --handoff`, a failing SDD comes to you or your agent instead, with a bundle of the
+  failure and everything the run tried;
 - **publishes green SDDs only**: an SDD reaches your mainline branch in one commit when it and every
   SDD it depends on pass.
 
@@ -26,7 +30,8 @@ cargo install vitrify-cli --locked
 ```
 
 The crate is `vitrify-cli`; the binary it installs is `vitrify`. It needs git, Rust 1.89 or later
-to build, and at least one of `claude`, `codex` or `opencode` on your PATH and signed in.
+to build, and at least one of `claude`, `codex` or `opencode` (2.4.3 or later) on your PATH and
+signed in.
 
 Once per machine, set it up yourself:
 
@@ -55,6 +60,11 @@ vitrify run
 
 See [docs/human/quick-start.md](docs/human/quick-start.md), which builds a small calculator from
 its spec.
+
+When a run ends `Blocked.`, its report names each blocked SDD's bundle. Fix the code yourself on
+the work branch with `vitrify edit` and `vitrify land`, delegate with `vitrify repair <slug>`, or
+change the spec, then run again: see
+[docs/human/fix-a-blocked-run.md](docs/human/fix-a-blocked-run.md).
 
 ## Documentation
 

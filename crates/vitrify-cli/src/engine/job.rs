@@ -20,8 +20,8 @@ use super::snapshot::Snapshot;
 pub type Oid = String;
 /// An SDD's slug.
 pub type Slug = String;
-/// A job's number within the run: each session, test pass, judge call and
-/// publish has its own.
+/// A job's number within the run: each session, test pass and publish has
+/// its own.
 pub type JobId = u64;
 
 /// A unit named with its SDD, printed `calc:U-004`.
@@ -52,8 +52,67 @@ impl fmt::Display for UnitRef {
     }
 }
 
-/// Everything that reaches the scheduler thread, on its one channel.
+/// What a session works on: one unit, or one SDD's whole failure.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Subject {
+    Unit(UnitRef),
+    Sdd(Slug),
+}
+
+impl Subject {
+    /// The SDD it belongs to.
+    pub fn sdd(&self) -> &str {
+        match self {
+            Subject::Unit(u) => &u.sdd,
+            Subject::Sdd(s) => s,
+        }
+    }
+
+    /// The unit, for a unit's session.
+    pub fn unit(&self) -> Option<&UnitRef> {
+        match self {
+            Subject::Unit(u) => Some(u),
+            Subject::Sdd(_) => None,
+        }
+    }
+
+    /// The unit id records name it by; empty for a whole SDD.
+    pub fn unit_id(&self) -> &str {
+        self.unit().map_or("", |u| u.unit.as_str())
+    }
+
+    /// `<slug>-<unit>-<n>` or `<slug>-repair-<n>`: the name of a session's
+    /// prompt and logs.
+    pub fn stem(&self, n: u32) -> String {
+        match self {
+            Subject::Unit(u) => format!("{}-{}-{n}", u.sdd, u.unit),
+            Subject::Sdd(s) => format!("{s}-repair-{n}"),
+        }
+    }
+
+    /// Where its unlanded work is kept.
+    pub fn partial_ref(&self) -> String {
+        match self {
+            Subject::Unit(u) => super::partial::unit_ref(u),
+            Subject::Sdd(s) => super::partial::sdd_ref(s),
+        }
+    }
+}
+
+impl fmt::Display for Subject {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Subject::Unit(u) => u.fmt(f),
+            Subject::Sdd(s) => f.write_str(s),
+        }
+    }
+}
+
+/// Everything that reaches the scheduler thread, on its one channel. A
+/// message is moved once, from its job to the scheduler, so a session's
+/// result travels unboxed.
 #[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
 pub enum Msg {
     /// A signal arrived (from the signal watcher).
     Signal(i32),
@@ -75,7 +134,7 @@ pub enum Msg {
     },
     SessionDone {
         job: JobId,
-        unit: UnitRef,
+        subject: Subject,
         role: Role,
         n: u32,
         slot: usize,
@@ -87,16 +146,23 @@ pub enum Msg {
         pass: u32,
         out: Result<TestResult, ExecError>,
     },
-    Judged {
-        job: JobId,
-        sdd: Slug,
-        ask: u32,
-        out: Result<JudgeResult, ExecError>,
-    },
     Published {
         job: JobId,
         sdd: Slug,
         out: Result<PublishOut, ExecError>,
+    },
+    /// A session ran a check through `vitrify check`, or was refused one.
+    Checked {
+        sdd: Slug,
+        /// `calc:U-004`, or `calc` for a repair of a whole SDD.
+        subject: String,
+        check: super::control::CheckRecord,
+    },
+    /// A session kept a note through `vitrify note`.
+    Noted {
+        sdd: Slug,
+        subject: String,
+        text: String,
     },
 }
 
@@ -195,68 +261,180 @@ pub struct Guarded {
 
 pub type RepoLock = Arc<Mutex<Guarded>>;
 
-/// One session to run: a unit's `n`th of the run, in pool slot `slot`, on
-/// the work branch at `base`.
+/// One session to run: its subject's `n`th of the run, in pool slot
+/// `slot`, on the work branch at `base`.
 #[derive(Debug, Clone)]
 pub struct SessionInput {
-    pub unit: UnitRef,
+    pub subject: Subject,
     pub role: Role,
     pub n: u32,
     pub slot: usize,
     pub base: Oid,
-    pub evidence: Option<Evidence>,
+    /// For a repair: what it repairs.
+    pub repair: Option<RepairInput>,
+    /// Why the last session of this subject in this run ended without
+    /// landing, for the prompt's "Your previous attempt".
+    pub previous: Option<String>,
+    /// The units without landed code on the work branch at dispatch: a
+    /// generate prompt says which producers of its contracts have landed.
+    pub unlanded: BTreeSet<UnitRef>,
+    /// Its SDD's command-pool priority, which its checks wait at.
+    pub prio: Prio,
 }
 
-/// What a repair session is given: its unit's failing steps, the paths
-/// dropped from its earlier sessions, and the judge's hint.
+/// What a repair session is given.
 #[derive(Debug, Clone, Default)]
-pub struct Evidence {
+pub struct RepairInput {
+    /// The failing steps of the pass it repairs, in pass order.
     pub steps: Vec<StepRecord>,
-    pub dropped: Vec<String>,
+    /// The leads: for each failing step, by its name, the units attribution
+    /// points to.
+    pub leads: Vec<(String, Vec<UnitRef>)>,
+    /// Repair session `cycle` of `cycles` for this SDD in this run; `cycles`
+    /// 0 outside a run (`vitrify repair`).
+    pub cycle: u32,
+    pub cycles: u32,
+    /// The earlier sessions of this run of the units in scope, and of this
+    /// SDD's repairs, oldest first.
+    pub earlier: Vec<Attempt>,
+    /// The hint the agent gave (`vitrify repair --hint`).
     pub hint: Option<String>,
 }
 
+/// One session that ended, as later repairs and the handoff bundle tell of
+/// it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Attempt {
+    /// `calc:U-004`, or `calc` for a repair of a whole SDD.
+    pub subject: String,
+    pub role: String,
+    pub n: u32,
+    /// `done`, `blocked`, `failed` or `cancelled`.
+    pub outcome: String,
+    /// Why it ended, when it did not land.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decisions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub problems: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub closing: String,
+    /// The paths its landing wrote.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub landed: Vec<String>,
+    /// The paths dropped from its landing, with nothing landed for them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<String>,
+    /// Its landing commit on the work branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing: Option<Oid>,
+    /// The commit its unlanded work was kept in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<Oid>,
+    /// The diff of its landing, bounded; filled where git is at hand.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+}
+
+pub use crate::harness::ErrorKind;
+
 /// How a session ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SessionEnd {
-    Done {
-        notes: String,
+    Done,
+    /// Blocked on gaps in the spec: every question, each with the unit it
+    /// parks.
+    Questions {
+        questions: Vec<(UnitRef, String)>,
     },
-    Question {
-        question: String,
-    },
+    /// Blocked by a cause in the machine.
     Environment {
         cause: String,
     },
-    /// No report line: a timeout, a crash, or a stream without one.
+    /// Blocked because the fix lies in a path the session may not change.
+    Elsewhere {
+        cause: String,
+    },
+    /// No readable report: stopped for silence, a crash, a non-zero exit, a
+    /// failed call, or a stream without a report line.
     NoReport {
         cause: String,
     },
+    #[default]
     Cancelled,
 }
 
-#[derive(Debug, Clone)]
+impl SessionEnd {
+    /// The outcome word records use: `done`, `blocked`, `failed` or
+    /// `cancelled`.
+    pub fn word(&self) -> &'static str {
+        match self {
+            SessionEnd::Done => "done",
+            SessionEnd::Questions { .. }
+            | SessionEnd::Environment { .. }
+            | SessionEnd::Elsewhere { .. } => "blocked",
+            SessionEnd::NoReport { .. } => "failed",
+            SessionEnd::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// What a session's report says besides its outcome, kept with any
+/// outcome.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reported {
+    pub decisions: Vec<String>,
+    pub problems: Vec<String>,
+    pub notes: String,
+    /// The reply's last text before its report line, at most 2 KiB.
+    pub closing: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct SessionResult {
     pub end: SessionEnd,
+    /// What its report said besides the outcome; `None` without a report.
+    pub report: Option<Reported>,
     /// Set when the session ended `Done` and its work landed.
     pub landed: Option<LandOutput>,
-    /// The shell commands the session ran, from its log's tool calls.
+    /// The calls of `vitrify check` and `vitrify note` that ran.
+    pub checks: Vec<String>,
+    /// Every other shell command that ran.
     pub commands: Vec<String>,
+    /// The shell commands its harness refused.
+    pub refused: Vec<String>,
     pub cost_usd: Option<f64>,
     pub millis: u64,
     pub log: PathBuf,
     pub stderr_tail: String,
+    /// Stopped by the backstop: its output stayed silent too long.
+    pub stalled: bool,
+    /// The kind of error a failed call reported, from its stream.
+    pub error: Option<ErrorKind>,
+    /// The last lines of its output, for the cause a stop is told by.
+    pub output_tail: String,
+    /// The commit its unlanded work was kept in
+    /// (`refs/vitrify/partial/…`).
+    pub kept: Option<Oid>,
 }
 
 /// A landing on the work branch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct LandOutput {
     pub head: Oid,
     pub seq: u64,
     /// The owned paths that landed (added, edited or deleted).
     pub files: Vec<String>,
-    /// The changed paths the unit does not own, which did not land.
+    /// The changed paths the session may not land, which did not.
     pub dropped: Vec<String>,
+    /// The paths another landing changed on the work branch since the
+    /// session's base, which did not land either.
+    pub conflicts: Vec<String>,
+    /// The units whose files landed.
+    pub units: Vec<UnitRef>,
     /// Whether any file changed; a landing with none still records the trace.
     pub changed: bool,
     pub facts: TreeFacts,
@@ -275,7 +453,7 @@ pub struct TreeFacts {
 pub struct SddFacts {
     /// The SDD's test key at the head.
     pub key: String,
-    /// Units whose rows run in the next test pass (§6.10), against mainline's
+    /// Units whose rows run in the next test pass, against mainline's
     /// recorded state.
     pub dirty: BTreeSet<String>,
     /// Units whose trace on the work branch does not match their spec.
@@ -332,8 +510,10 @@ pub struct StepRecord {
     pub flaky: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TestResult {
+    /// The pass's number in the run.
+    pub pass: u32,
     pub commit: Oid,
     pub key: String,
     pub passed: bool,
@@ -359,40 +539,6 @@ pub struct Attribution {
     pub unplaced: Vec<usize>,
 }
 
-/// One judge call: the failing steps and the units it may act on, with the
-/// repairs each has had.
-#[derive(Debug, Clone)]
-pub struct JudgeInput {
-    pub sdd: Slug,
-    pub ask: u32,
-    pub steps: Vec<StepRecord>,
-    pub candidates: Vec<(UnitRef, u32)>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum JudgeAction {
-    Repair { unit: UnitRef, hint: String },
-    Block { unit: UnitRef, question: String },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict {
-    Actions {
-        actions: Vec<JudgeAction>,
-        environment: Option<String>,
-    },
-    Unreadable {
-        tail: String,
-    },
-}
-
-#[derive(Debug, Clone)]
-pub struct JudgeResult {
-    pub verdict: Verdict,
-    pub cost_usd: Option<f64>,
-    pub millis: u64,
-}
-
 /// One SDD to publish.
 #[derive(Debug, Clone)]
 pub struct PublishInput {
@@ -405,6 +551,8 @@ pub struct PublishInput {
     pub code: bool,
     pub generated: Vec<String>,
     pub repaired: Vec<String>,
+    /// Units a person fixed by hand (`vitrify land`).
+    pub hand_fixed: Vec<String>,
     /// (unit, question) pairs to append to decisions.md.
     pub questions: Vec<(String, String)>,
 }
@@ -442,11 +590,19 @@ pub enum PublishOut {
 pub trait Exec {
     fn spawn_session(&self, job: JobId, input: SessionInput, cancel: Cancel, tx: Sender<Msg>);
     fn spawn_test(&self, job: JobId, input: TestInput, cancel: Cancel, tx: Sender<Msg>);
-    fn spawn_judge(&self, job: JobId, input: JudgeInput, cancel: Cancel, tx: Sender<Msg>);
     fn spawn_publish(&self, job: JobId, input: PublishInput, tx: Sender<Msg>);
-    /// Places a failing pass's steps on units, inline.
-    fn attribute(&self, sdd: &str, result: &TestResult, changed: &BTreeSet<UnitRef>)
-    -> Attribution;
+    /// Places a failing pass's steps on units of `scope` (the SDD and its
+    /// upstream SDDs), inline.
+    fn attribute(
+        &self,
+        sdd: &str,
+        scope: &[Slug],
+        result: &TestResult,
+        changed: &BTreeSet<UnitRef>,
+    ) -> Attribution;
+    /// The units of the SDDs `scope`, with their owned and reading-set
+    /// paths: what a handoff bundle lists.
+    fn scope_units(&self, scope: &[Slug]) -> Vec<super::handoff::ScopeUnit>;
     /// Milliseconds since the run started.
     fn now_ms(&self) -> u64;
 }
@@ -456,6 +612,8 @@ pub trait Exec {
 pub trait Records {
     fn event(&mut self, event: Event);
     fn snapshot(&mut self, snapshot: &Snapshot);
+    /// Writes an SDD's handoff bundle.
+    fn handoff(&mut self, bundle: super::handoff::Bundle);
 }
 
 /// What the scheduler starts from.
@@ -467,6 +625,8 @@ pub struct RunPlan {
     pub facts: TreeFacts,
     /// Units the previous work branch supplied.
     pub carried: Vec<UnitRef>,
+    /// Of those, units a person fixed by hand (`vitrify land`).
+    pub hand_fixed: Vec<UnitRef>,
 }
 
 #[derive(Debug, Clone)]
@@ -493,8 +653,9 @@ pub struct UnitPlan {
 #[derive(Debug, Clone, Copy)]
 pub struct SchedCfg {
     pub workers: usize,
-    pub repair_attempts: u32,
     pub repair_cycles: u32,
+    /// `vitrify run --handoff`: a failing pass is handed off, not repaired.
+    pub handoff: bool,
 }
 
 #[cfg(test)]

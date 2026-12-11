@@ -1,4 +1,10 @@
 //! Unit files: `units/U-###-<name>.md`.
+//!
+//! A schema 4.0 unit's body has the regions `## Requirements` (binding),
+//! `## Constraints` (optional, binding: exact surfaces no contract carries
+//! and prohibitions, each with its reason), `## Approach` (optional,
+//! advice) and `## Verification` (binding), in that order. The 3.0
+//! `## Implementation` region is refused, naming the split.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -434,6 +440,11 @@ pub(super) fn parse(
                 }
             }
             "Verification" => table.extend(rows(sec, &path, out)),
+            "Implementation" => out.push(Diagnostic::new(
+                &path,
+                Some(sec.line),
+                "schema 4.0 splits Implementation into Constraints and Approach",
+            )),
             _ => {}
         }
     }
@@ -514,7 +525,7 @@ mod tests {
         let (u, d) = unit(concat!(
             "---\nunit: U-012\ntitle: Parser\nowns:\n  - src/p.ts\nconsumes: [C-001, payments:C-004]\n---\n\n",
             "## Requirements\n- **U-012.R1** — WHEN …\n  continued\n- **U-012.R2** — OPEN(Q-003) …\n- **U-012.R3** — …\n\n",
-            "## Implementation\n- Create `src/p.ts`.\n\n",
+            "## Constraints\n- Export `parse` from `src/p.ts`: a pre-written test imports it.\n\n",
             "## Verification\n| Covers | Command |\n| --- | --- |\n| R1, R3 | `npm test -- parser.edge` |\n",
             "| R2 | `a \\| b` |\n",
         ));
@@ -544,7 +555,7 @@ mod tests {
             }]
         );
         assert!(u.uncovered().is_empty());
-        assert!(u.has_section("Implementation"));
+        assert!(u.has_section("Constraints"));
     }
 
     #[test]
@@ -580,5 +591,24 @@ mod tests {
         );
         assert_eq!(u.uncovered().len(), 0);
         assert_eq!(u.rows.len(), 3);
+    }
+
+    #[test]
+    fn refuses_the_3_0_implementation_region() {
+        let (u, d) = unit(concat!(
+            "---\nunit: U-012\ntitle: P\nowns: [src/p.ts]\n---\n",
+            "## Requirements\n- **U-012.R1** — a\n",
+            "## Implementation\n- Create it.\n",
+            "## Verification\n| Covers | Command |\n|---|---|\n| R1 | `x` |\n",
+        ));
+        assert!(u.is_some());
+        let msgs: Vec<String> = d
+            .iter()
+            .map(|x| format!("{:?} {}", x.line, x.message))
+            .collect();
+        assert_eq!(
+            msgs,
+            vec!["Some(8) schema 4.0 splits Implementation into Constraints and Approach"]
+        );
     }
 }

@@ -1,0 +1,39 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Run repair sessions on the work branch: an SDD's whole failure, or one unit
+
+Usage: vitrify repair [OPTIONS] <TARGET>...
+
+Arguments:
+  <TARGET>...
+          What to repair: <slug> for an SDD's whole failure, <slug>:U-### for one unit
+
+Options:
+      --hint <TEXT>
+          What you found, for every session's prompt
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   refs/vitrify/work (it needs one), the SDDs there, the newest handoff bundle of
+         each target's SDD (the failure it repairs), the settings, the probe record
+Writes:  refs/vitrify/work (one commit per session that landed), the session pool's
+         worktrees, .vitrify/runs/repair-<UTC>-p<pid>/ (prompts, logs, events); never
+         mainline, never decisions.md
+Prints:  each session's report: its outcome, the paths that landed and were dropped, its
+         notes, decisions, problems and questions (relay them: it appends none)
+         A target is <slug> for an SDD's whole failure (the scope of a run's repair: every
+         path the SDD's and its upstream SDDs' units own) or <slug>:U-### for one unit.
+         Sessions run side by side within run.workers; it neither tests nor publishes
+Exit status: 0 every session reported done · 1 error · 2 a session ended blocked or
+         failed · 3 refused (a run is in progress, no work branch, an unknown target,
+         no bundle to read the failure from) · 130 Interrupted
+Config:  run.workers, run.jobs, run.stall_seconds, run.check_seconds, run.worktree_dir,
+         the harness's repair role
+Examples:
+  vitrify repair calc
+  vitrify repair calc lib --hint "the tokenizer drops a leading minus"
+  vitrify repair calc:U-003
+Procedure (read it whole): vitrify brief run

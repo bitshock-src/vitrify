@@ -1,7 +1,7 @@
 //! Measuring a `vitrify run`: its events as they appear, stamped to the
 //! millisecond by a thread that tails `events.jsonl` (the events' own `ts`
 //! has whole seconds), the stub's log of session starts and ends, and the
-//! figures of plan §13 computed from them.
+//! benchmark's figures computed from them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -206,7 +206,7 @@ impl Run {
     pub fn first_session_ms(&self) -> Option<u64> {
         self.stub
             .iter()
-            .filter(|l| !l.end && l.role != "judge")
+            .filter(|l| !l.end)
             .map(|l| (l.ms - self.spawn_ms) as u64)
             .min()
     }
@@ -262,7 +262,7 @@ impl Run {
             .collect()
     }
 
-    /// The lower bound of plan §13 from what happened: for each SDD, the
+    /// The lower bound from what happened: for each SDD, the
     /// time its last own or upstream unit landed plus its last passing test
     /// pass; the longest of those, in milliseconds.
     pub fn measured_bound(&self, shape: &Shape) -> u64 {
@@ -319,7 +319,7 @@ impl Run {
         out
     }
 
-    /// The report's lines that carry the figures of plan §7.5.
+    /// The report's lines that carry its figures.
     pub fn report_figures(&self) -> Vec<String> {
         self.report
             .lines()

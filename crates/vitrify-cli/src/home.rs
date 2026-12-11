@@ -74,11 +74,11 @@ mod tests {
         let exit = err.downcast_ref::<exit::Exit>().unwrap();
         assert_eq!(exit.code, exit::REFUSED);
         assert!(exit.message.ends_with("→ vitrify init"), "{}", exit.message);
-        write_config(tmp.path(), "schema = 2\n").unwrap();
+        write_config(tmp.path(), "schema = 3\n").unwrap();
         require_set_up(tmp.path()).unwrap();
         assert_eq!(
             fs_err::read_to_string(config_path(tmp.path())).unwrap(),
-            "schema = 2\n"
+            "schema = 3\n"
         );
     }
 }

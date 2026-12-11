@@ -58,13 +58,13 @@ fn with_lib(files: &mut Files, front: &str) {
         files,
         "specs/lib/sdd.md",
         &format!(
-            "---\nsdd: lib\ntitle: Lib\nschema_version: 3.0\nstatus: Active\ntdd: ../../docs/tdd/calc.md\nscope_roots: [lib/]\ninputs: []\n{front}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: none\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
+            "---\nsdd: lib\ntitle: Lib\nschema_version: 4.0\nstatus: Active\ntdd: ../../docs/tdd/calc.md\nscope_roots: [lib/]\ninputs: []\n{front}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: none\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
         ),
     );
     put(
         files,
         "specs/lib/units/U-001-core.md",
-        "---\nunit: U-001\ntitle: Core\nowns: [lib/core.py]\nconsumes: [C-001]\n---\n## Requirements\n- **U-001.R1** — THE SYSTEM SHALL be.\n## Implementation\n- Write it.\n## Verification\n| Covers | Command |\n| --- | --- |\n| R1 | `true` |\n",
+        "---\nunit: U-001\ntitle: Core\nowns: [lib/core.py]\nconsumes: [C-001]\n---\n## Requirements\n- **U-001.R1** — THE SYSTEM SHALL be.\n## Approach\n- Write it.\n## Verification\n| Covers | Command |\n| --- | --- |\n| R1 | `true` |\n",
     );
     put(
         files,
@@ -119,7 +119,7 @@ fn l1_refuses_schema_2_2_by_name() {
     assert_eq!(
         lines(&f),
         [
-            "old: [L1] specs/old/sdd.md:3: schema_version `2.2` is not 3.0 → rewrite the SDD in schema 3.0 and set `schema_version: 3.0` (`vitrify schema sdd`)"
+            "old: [L1] specs/old/sdd.md:3: schema_version `2.2` is not 4.0 → rewrite the SDD in schema 4.0 and set `schema_version: 4.0` (`vitrify schema sdd`)"
         ]
     );
 }
@@ -216,7 +216,7 @@ fn l4_references() {
 
 #[test]
 fn l4_a_cycle_is_an_error_in_every_sdd_on_it() {
-    // scenario 26: two SDDs that depend on each other
+    // two SDDs that depend on each other
     let mut f = calc();
     with_lib(&mut f, "depends_on: [calc]\n");
     edit(
@@ -287,15 +287,33 @@ fn l5_reading_set() {
 fn l6_coverage() {
     let mut f = calc();
     edit(&mut f, U3, "| R1-R4, R5–R8 |", "| R1-R3, R5–R8 |");
-    edit(&mut f, U1, "## Implementation", "## Notes");
+    edit(&mut f, U1, "## Requirements", "## Needs");
+    // Constraints and Approach are optional
+    edit(&mut f, U1, "## Approach", "## Notes");
     edit(&mut f, C2, "## Semantics", "## Meaning");
     assert_eq!(
         lines(&f),
         [
             "calc: [L6] C-002: has no `## Semantics` region → give the contract `## Surface` and `## Semantics` (`vitrify schema sdd`, §5)",
-            "calc: [L6] U-001: has no `## Implementation` region → give the unit `## Requirements`, `## Implementation` and `## Verification` (`vitrify schema sdd`, §4)",
+            "calc: [L6] U-001: has no `## Requirements` region → give the unit `## Requirements` and `## Verification`, with `## Constraints` and `## Approach` where it needs them (`vitrify schema sdd`, §4)",
             "calc: [L6] U-003.R4: is covered by no Verification row → add R4 to a row's Covers, or add a row that covers it",
         ]
+    );
+}
+
+#[test]
+fn l1_refuses_the_3_0_implementation_region() {
+    let mut f = calc();
+    edit(&mut f, U1, "## Approach", "## Implementation");
+    let found = lines(&f);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("calc: [L1] specs/calc/units/U-001-errors.md:"),
+        "{found:?}"
+    );
+    assert!(
+        found[0].ends_with(": schema 4.0 splits Implementation into Constraints and Approach → move each binding line (an exact surface or a prohibition, with its reason) to `## Constraints` and the rest to `## Approach` (`vitrify schema sdd`, §4)"),
+        "{found:?}"
     );
 }
 
@@ -305,26 +323,26 @@ fn l7_questions() {
     edit(
         &mut f,
         "specs/calc/decisions.md",
-        "None.\n",
-        "- **Q-001** (2026-11-01, open) — Which base? Blocks U-002.\n- **Q-002** (2026-11-01, resolved 2026-11-02) — Done. Blocks U-001.\n",
+        "## Questions\n",
+        "## Questions\n\n- **Q-001** (2026-11-01, open) — Which base? Blocks U-002.\n- **Q-002** (2026-11-01, resolved 2026-11-02) — Done. Blocks U-001.\n",
     );
     edit(
         &mut f,
         "specs/calc/units/U-002-tokenizer.md",
-        "## Implementation\n",
-        "## Implementation\n- The base is OPEN(Q-001).\n",
+        "## Approach\n",
+        "## Approach\n- The base is OPEN(Q-001).\n",
     );
     edit(
         &mut f,
         U3,
-        "## Implementation\n",
-        "## Implementation\n- Rounding is OPEN(Q-007).\n",
+        "## Approach\n",
+        "## Approach\n- Rounding is OPEN(Q-007).\n",
     );
     edit(
         &mut f,
         U1,
-        "## Implementation\n",
-        "## Implementation\n- Settled by OPEN(Q-002).\n",
+        "## Approach\n",
+        "## Approach\n- Settled by OPEN(Q-002).\n",
     );
     assert_eq!(
         lines(&f),
@@ -341,9 +359,28 @@ fn l7_a_question_a_session_raised() {
     edit(
         &mut f,
         "specs/calc/decisions.md",
-        "None.\n",
-        "- **Q-001** (2026-11-01, open) — reported by run-x on U-004: Which exit code? Blocks U-004.\n",
+        "## Questions\n",
+        "## Questions\n\n- **Q-001** (2026-11-01, open) — reported by run-x on U-004: Which exit code? Blocks U-004.\n",
     );
+    put(
+        &mut f,
+        "specs/calc/state.json",
+        "{\n  \"format\": 4,\n  \"units\": {\n    \"U-004\": {\n      \"blocked\": [\"Q-001\", \"Q-002\"]\n    }\n  }\n}\n",
+    );
+    edit(
+        &mut f,
+        "specs/calc/decisions.md",
+        "Blocks U-004.\n",
+        "Blocks U-004.\n- **Q-002** (2026-11-01, open) — reported by run-x on U-004: Which stream? Blocks U-004.\n",
+    );
+    assert_eq!(
+        lines(&f),
+        [
+            "calc: [L7 note] U-004: is not built while Q-001, which a session raised, is open and its spec is unchanged → answer Q-001 in the unit's spec, and mark it `(<date>, resolved <date>)` in specs/calc/decisions.md",
+            "calc: [L7 note] U-004: is not built while Q-002, which a session raised, is open and its spec is unchanged → answer Q-002 in the unit's spec, and mark it `(<date>, resolved <date>)` in specs/calc/decisions.md",
+        ]
+    );
+    // a state.json of 0.10.0 is refused by name, with the upgrade's fix
     put(
         &mut f,
         "specs/calc/state.json",
@@ -352,7 +389,7 @@ fn l7_a_question_a_session_raised() {
     assert_eq!(
         lines(&f),
         [
-            "calc: [L7 note] U-004: is not built while Q-001, which a session raised, is open and its spec is unchanged → answer Q-001 in the unit's spec, and mark it `(<date>, resolved <date>)` in specs/calc/decisions.md"
+            "calc: [L1] specs/calc/state.json: `state.json` is format 3; this vitrify reads format 4 → delete it (`git rm specs/calc/state.json`), after answering any open question a session raised, then run `vitrify stamp --sdd <slug>` if its code meets its spec (the 0.11.0 upgrade note)"
         ]
     );
 }
@@ -468,4 +505,18 @@ fn notes_block_nothing() {
     assert_eq!(found.len(), 1);
     assert!(lint::blocked_sdds(&found, &graph).is_empty());
     assert!(lint::refuses_run(&found).is_empty());
+}
+
+#[test]
+fn l1_notes_a_decisions_file_without_a_final_newline() {
+    let mut f = calc();
+    let path = "specs/calc/decisions.md";
+    let text = String::from_utf8(f[path].clone()).unwrap();
+    put(&mut f, path, text.trim_end());
+    assert_eq!(
+        lines(&f),
+        [
+            "calc: [L1 note] specs/calc/decisions.md: has no final newline, so the run's first appended question would add one to your last line → end the file with a newline, in your own commit"
+        ]
+    );
 }

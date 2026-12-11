@@ -101,6 +101,12 @@ pub fn publish(ctx: &RepoCtx, input: &PublishInput) -> Result<PublishOut> {
             .unwrap_or_else(|e| e.into_inner())
             .insert(sdd.slug.clone(), built.state);
         let follow = follow_mainline(ctx, &tip, &built.commit);
+        if input.code {
+            // a published SDD's repairs are done: their kept work goes
+            let _ = ctx
+                .repo
+                .delete_ref(&super::partial::sdd_ref(&input.sdd), None);
+        }
         return Ok(PublishOut::Published {
             commit: built.commit,
             follow,
@@ -172,7 +178,7 @@ fn build(
             state.set_code(&u.id, hash::code_hash(&model.tree, u));
         }
         for id in input.generated.iter().chain(&input.repaired) {
-            state.set_blocked(id, None);
+            state.set_blocked(id, Vec::new());
         }
         if let Some((key, seconds)) = &input.pass {
             state.set_test(TestRecord {
@@ -193,23 +199,30 @@ fn build(
         let today = super::events::now_utc();
         let (text, ids) =
             append_questions(text, &sdd.slug, ctx.job, &input.questions, &today[..10]);
+        // each unit is parked on every question it asked: its list is
+        // replaced, since a unit that had a session has no open one left
+        let mut parked: std::collections::BTreeMap<&str, Vec<String>> =
+            std::collections::BTreeMap::new();
         for ((unit, _), id) in input.questions.iter().zip(&ids) {
+            parked.entry(unit.as_str()).or_default().push(id.clone());
+        }
+        for (unit, ids) in parked {
             if let Some(u) = sdd.unit(unit) {
                 state.set_trace(unit, hash::trace(model, sdd, u));
             }
-            state.set_blocked(unit, Some(id.clone()));
+            state.set_blocked(unit, ids);
         }
         b.put_bytes(&path, TreeEntry::FILE, text.into_bytes());
         asked = ids;
     }
     state.retain_units(sdd.units.iter().map(|u| u.id.as_str()));
     b.put_bytes(&state_path, TreeEntry::FILE, state.to_json().into_bytes());
-    let (generated, repaired): (&[String], &[String]) = if input.code {
-        (&input.generated, &input.repaired)
+    let (generated, repaired, by_hand): (&[String], &[String], &[String]) = if input.code {
+        (&input.generated, &input.repaired, &input.hand_fixed)
     } else {
-        (&[], &[])
+        (&[], &[], &[])
     };
-    let message = subject(&sdd.slug, generated, repaired, &asked);
+    let message = subject(&sdd.slug, generated, repaired, by_hand, &asked);
     let commit = b.commit(&[tip], &message, &[(RUN_TRAILER, ctx.job)])?;
     Ok(Built {
         commit,
@@ -218,12 +231,20 @@ fn build(
     })
 }
 
-/// `vitrify: publish calc — generated U-004, U-005; repaired U-004; asked
-/// Q-012`, empty clauses left out; `— tested` when all are empty.
-pub fn subject(slug: &str, generated: &[String], repaired: &[String], asked: &[String]) -> String {
+/// `vitrify: publish calc — generated U-004, U-005; repaired U-004; fixed by
+/// hand U-003; asked Q-012`, empty clauses left out; `— tested` when all are
+/// empty.
+pub fn subject(
+    slug: &str,
+    generated: &[String],
+    repaired: &[String],
+    by_hand: &[String],
+    asked: &[String],
+) -> String {
     let clauses: Vec<String> = [
         ("generated", generated),
         ("repaired", repaired),
+        ("fixed by hand", by_hand),
         ("asked", asked),
     ]
     .into_iter()
@@ -239,8 +260,11 @@ pub fn subject(slug: &str, generated: &[String], repaired: &[String], asked: &[S
 }
 
 /// `decisions.md` with each question appended as the next free `Q-###`,
-/// and the ids given. A missing file is started; a `None.` that stood for
-/// no entries gives way to the first.
+/// and the ids given. Every byte of the file stays as it was: entries are
+/// appended after it, after a blank line when its last line is no list
+/// item. The one byte it may add before them is the final newline a file
+/// lacks, since an entry cannot start on the last line's end (lint notes
+/// such a file). A missing file is started.
 pub fn append_questions(
     text: Option<String>,
     slug: &str,
@@ -248,9 +272,9 @@ pub fn append_questions(
     questions: &[(String, String)],
     date: &str,
 ) -> (String, Vec<String>) {
-    let old =
+    let mut text =
         text.unwrap_or_else(|| format!("# Decisions and questions — {slug}\n\n## Questions\n"));
-    let mut next = old
+    let mut next = text
         .lines()
         .filter_map(|l| l.trim_start().strip_prefix("- **Q-"))
         .filter_map(|r| {
@@ -259,18 +283,12 @@ pub fn append_questions(
         })
         .max()
         .unwrap_or(0);
-    let trimmed = old.trim_end();
-    let mut text;
-    if trimmed.lines().last().map(str::trim) == Some("None.") {
-        text = trimmed[..trimmed.len() - "None.".len()]
-            .trim_end()
-            .to_string();
-        text.push_str("\n\n");
-    } else {
-        text = format!("{trimmed}\n");
-        if !trimmed.lines().last().is_some_and(|l| l.starts_with("- ")) {
-            text.push('\n');
-        }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let last = text.lines().next_back().unwrap_or("");
+    if !text.is_empty() && !last.trim().is_empty() && !last.trim_start().starts_with("- ") {
+        text.push('\n');
     }
     let mut ids = Vec::new();
     for (unit, question) in questions {
@@ -331,8 +349,8 @@ fn owned_edits(
 }
 
 /// Whether a change to `path` moves the SDD's test key or its spec: a file
-/// under its directory, an upstream `sdd.md` (their commands), or an input
-/// (§6.10). No other SDD's `state.json` is.
+/// under its directory, an upstream `sdd.md` (their commands), or an input.
+/// No other SDD's `state.json` is.
 fn is_input(model: &spec::Repo, graph: &Graph, sdd: &Sdd, path: &str) -> bool {
     let matches = |globs: &[vitrify_core::glob::Glob]| globs.iter().any(|g| g.matches(path));
     if in_bundle(&sdd.dir, path) {

@@ -106,9 +106,9 @@ pub fn unreadable(repo: &Repo) -> Vec<Unreadable> {
                 file: Diagnostic {
                     path: s.file.path.clone(),
                     line: None,
-                    message: format!("schema_version `{}` is not 3.0", s.schema_version),
+                    message: format!("schema_version `{}` is not 4.0", s.schema_version),
                 },
-                fix: "rewrite the SDD in schema 3.0 (`vitrify schema`)".into(),
+                fix: "rewrite the SDD in schema 4.0 and set `schema_version: 4.0` (`vitrify schema sdd`)".into(),
             });
             continue;
         }
@@ -143,10 +143,16 @@ pub fn unreadable(repo: &Repo) -> Vec<Unreadable> {
             if let Some(m) = file.message.strip_prefix("state.json: ") {
                 file.message = m.to_string();
             }
-            out.push(Unreadable {
-                file,
-                fix: fix_file(),
-            });
+            // an older state.json has its own fix: the upgrade note's
+            let fix = if file.message.contains("this vitrify reads format") {
+                format!(
+                    "delete it, after answering any open question a session raised, then run `vitrify stamp --sdd {}` if its code meets its spec (the 0.11.0 upgrade note)",
+                    s.slug
+                )
+            } else {
+                fix_file()
+            };
+            out.push(Unreadable { file, fix });
         }
     }
     out
@@ -173,7 +179,7 @@ pub struct Context {
 /// The headline's figures.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Counts {
-    /// Every schema 3.0 SDD.
+    /// Every schema 4.0 SDD.
     pub sdds: usize,
     /// The units that get a session.
     pub generate: usize,

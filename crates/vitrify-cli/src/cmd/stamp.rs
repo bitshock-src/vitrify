@@ -76,7 +76,7 @@ pub fn run(args: &StampArgs) -> anyhow::Result<u8> {
         let mut state = sdd.state.clone().unwrap_or_default();
         for u in units {
             state.set_trace(&u.id, hash::trace(&model, sdd, u));
-            state.set_blocked(&u.id, None);
+            state.set_blocked(&u.id, Vec::new());
         }
         let path = state_path(sdd);
         fs_err::write(repo.toplevel().join(&path), state.to_json())?;

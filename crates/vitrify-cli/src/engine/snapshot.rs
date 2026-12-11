@@ -1,5 +1,7 @@
 //! `run.json`: the snapshot `vitrify status` reads. The run rewrites it
-//! whole, atomically, whenever something it shows changes.
+//! whole, atomically, whenever something it shows changes. Its `format` is
+//! [`super::events::FORMAT`]; a `run.json` of 0.10.0 has none, counts as
+//! format 1 and is not read ([`read_format`]).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -8,7 +10,7 @@ use anyhow::Context;
 use serde::{Deserialize, Serialize};
 
 use super::events::Role;
-use super::report::Report;
+use super::report::{Report, RoleLine, WorkRef};
 use crate::exit;
 
 /// Where a run is.
@@ -103,6 +105,8 @@ pub struct ProcessGroup {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionInFlight {
     pub sdd: String,
+    /// Empty for a repair of a whole SDD.
+    #[serde(default)]
     pub unit: String,
     pub role: Role,
     pub attempt: u32,
@@ -123,6 +127,8 @@ pub struct FailingStep {
 /// The whole of `run.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Snapshot {
+    /// [`super::events::FORMAT`].
+    pub format: u32,
     pub job: String,
     pub pid: u32,
     /// Process groups spawned and not yet ended; a dead run's survivors are
@@ -133,9 +139,14 @@ pub struct Snapshot {
     pub ended: Option<String>,
     pub state: RunState,
     pub exit: Option<u8>,
+    /// `repair`, or `handoff` for `vitrify run --handoff`.
+    pub mode: String,
     pub mainline: String,
     pub remote: Option<String>,
     pub harness: String,
+    /// Each role's model, effort, brief and tools.
+    #[serde(default)]
+    pub roles: Vec<RoleLine>,
     pub workers: u32,
     pub jobs: u32,
     /// By slug.
@@ -145,6 +156,13 @@ pub struct Snapshot {
     pub sessions: Vec<SessionInFlight>,
     #[serde(default)]
     pub failing: Vec<FailingStep>,
+    /// Each handoff bundle written, by slug: its path from the repository
+    /// root.
+    #[serde(default)]
+    pub handoff: BTreeMap<String, String>,
+    /// `refs/vitrify/work` at the end: its head and base.
+    #[serde(default)]
+    pub work: Option<WorkRef>,
     /// Present once the run has ended with a report.
     pub report: Option<Report>,
 }
@@ -171,6 +189,13 @@ impl Snapshot {
         let text = fs_err::read_to_string(path)?;
         serde_json::from_str(&text).with_context(|| format!("{} does not parse", path.display()))
     }
+}
+
+/// The format a `run.json` text says it is: 1 when it says none, as 0.10.0
+/// wrote it; `None` when it is not JSON.
+pub fn read_format(text: &str) -> Option<u64> {
+    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some(value.get("format").and_then(|f| f.as_u64()).unwrap_or(1))
 }
 
 // A local declaration keeps the crate free of a libc dependency; signal 0 only

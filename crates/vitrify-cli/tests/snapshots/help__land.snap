@@ -1,0 +1,33 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Land the edit worktree's changes on the work branch as a hand fix
+
+Usage: vitrify land [OPTIONS]
+
+Options:
+  -m, --message <WHY>
+          Why: the commit message's body
+
+      --dry-run
+          Print what would land, and land nothing
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   the edit worktree and its changes, refs/vitrify/work, the SDDs there
+Writes:  refs/vitrify/work: one commit, `vitrify: hand fix <slug>:<U-###>, …`, with the
+         current trace of each unit it touches and -m as its body; then the edit worktree
+         is reset to the new head
+Prints:  each path that landed, with its unit; with --dry-run, what would land
+         Every changed path must be owned by a unit of an Active SDD: a pre-written test
+         or a spec file goes through `vitrify brief change`, and an input outside every
+         scope root is committed on mainline. A path another landing changed since
+         `vitrify edit` refuses the landing
+Exit status: 0 landed, or nothing to land · 1 error · 3 refused (a run is in progress,
+         no edit worktree, a path no unit may land, a conflict)
+Examples:
+  vitrify land -m "the evaluator divided before checking for zero"
+  vitrify land --dry-run
+Procedure (read it whole): vitrify brief run

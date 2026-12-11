@@ -14,12 +14,15 @@ consumes: [C-002, C-001]
   order, separated by `, `, each followed by its noun.
 - **U-002.R2** — THE SYSTEM SHALL use the singular noun exactly when its count is 1.
 
-## Implementation
+## Constraints
 
-- Create `pkg/tally/render.py` exporting `render`, surface per C-002.
-- Read `t.lines`, `t.words` and `t.chars` only; do not import `tally.count` (C-001 says any
-  object with the fields stands in for a tally).
+- Read `t.lines`, `t.words` and `t.chars` only, and do not import `tally.count`: C-001 says any
+  object with the fields stands in for a tally.
 - Import nothing.
+
+## Approach
+
+- `pkg/tally/render.py` exports `render`, surface per C-002.
 - The pre-written `pkg/tests/test_render.py` checks this unit.
 
 ## Verification

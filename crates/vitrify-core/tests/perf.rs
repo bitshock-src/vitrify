@@ -39,7 +39,7 @@ fn synthetic() -> BTreeMap<String, Vec<u8>> {
         put(
             format!("specs/{}/sdd.md", slug(i)),
             format!(
-                "---\nsdd: {s}\ntitle: {s}\nschema_version: 3.0\nstatus: Active\ntdd: ../../docs/tdd.md\nscope_roots: [src/{s}/, tests/{s}/]\ndepends_on: [{d}]\n{inputs}tests: [tests/{s}/]\ncommands:\n  bootstrap: uv sync --frozen\n  build: none\n  lint: uv run ruff check src/{s}\n  test: uv run pytest -q tests/{s}\n---\n## Overview\n{o}## Ground Rules\n{g}## Technology Decisions\n{t}",
+                "---\nsdd: {s}\ntitle: {s}\nschema_version: 4.0\nstatus: Active\ntdd: ../../docs/tdd.md\nscope_roots: [src/{s}/, tests/{s}/]\ndepends_on: [{d}]\n{inputs}tests: [tests/{s}/]\ncommands:\n  bootstrap: uv sync --frozen\n  build: none\n  lint: uv run ruff check src/{s}\n  test: uv run pytest -q tests/{s}\n---\n## Overview\n{o}## Ground Rules\n{g}## Technology Decisions\n{t}",
                 s = slug(i),
                 d = deps.join(", "),
                 inputs = if i % 2 == 0 {
@@ -73,7 +73,7 @@ fn synthetic() -> BTreeMap<String, Vec<u8>> {
             put(
                 format!("specs/{}/units/U-{u:03}-u.md", slug(i)),
                 format!(
-                    "---\nunit: U-{u:03}\ntitle: U\nowns:\n  - src/{s}/m{u}/\n  - tests/{s}/test_gen_{u}.py\nconsumes: [C-{a:03}, C-{b:03}, {o}:C-001]\n---\n## Requirements\n- **U-{u:03}.R1** — x\n- **U-{u:03}.R2** — y\n## Implementation\n{f}## Verification\n| Covers | Command |\n| --- | --- |\n| all | `uv run pytest tests/{s}/test_pre_{u}.py` |\n",
+                    "---\nunit: U-{u:03}\ntitle: U\nowns:\n  - src/{s}/m{u}/\n  - tests/{s}/test_gen_{u}.py\nconsumes: [C-{a:03}, C-{b:03}, {o}:C-001]\n---\n## Requirements\n- **U-{u:03}.R1** — x\n- **U-{u:03}.R2** — y\n## Approach\n{f}## Verification\n| Covers | Command |\n| --- | --- |\n| all | `uv run pytest tests/{s}/test_pre_{u}.py` |\n",
                     s = slug(i),
                     a = 1 + u % 50,
                     b = 1 + (u * 7 + 3) % 50,

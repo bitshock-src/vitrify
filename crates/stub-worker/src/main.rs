@@ -7,8 +7,8 @@
 //!   flags it accepts or rejects, how it reads its prompt, and its streamed
 //!   output, scripted through `STUB_*` variables.
 //! - [`session`] decides what the session does with its prompt: the probe's
-//!   answer, or a scripted generate, repair or judge call ([`script`]) over
-//!   the unit's owned files ([`unit`]).
+//!   answer, or a scripted generate session, or a repair of one unit or of
+//!   a whole SDD ([`script`]), over the owned files of its scope ([`unit`]).
 
 mod harness_cli;
 mod script;

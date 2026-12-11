@@ -3,7 +3,7 @@
 //!
 //! **Units.** A unit *needs code* when it has no trace, when its trace does
 //! not match (its spec, or a pre-written test its rows name, changed), or
-//! when its recorded `blocked` question has been resolved. It is *dirty*
+//! when every question its recorded `blocked` names has been resolved. It is *dirty*
 //! when it needs code or its code hash differs from the recorded `code`. It
 //! is *blocked*, and gets no session, when its text has `OPEN(Q-###)` for
 //! an open question, or when `blocked` names an open question and its trace
@@ -47,7 +47,8 @@ pub enum Reason {
     New,
     /// A trace entry changed, was added or was removed.
     Trace(TraceChange),
-    /// The question recorded in `blocked` has been resolved.
+    /// Every question recorded in `blocked` has been resolved: the ids,
+    /// joined with `, `.
     Resolved(String),
 }
 
@@ -201,7 +202,7 @@ impl SddPlan {
     }
 }
 
-/// The state of every schema 3.0 SDD, upstream first.
+/// The state of every schema 4.0 SDD, upstream first.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Plan {
     /// The SDDs, in graph order.
@@ -258,13 +259,11 @@ pub fn unit_plan(repo: &Repo, sdd: &Sdd, unit: &Unit, regions: &GlobalRegions) -
         .iter()
         .find(|m| sdd.is_open(&m.question))
         .map(|m| Blocked::Open(m.question.clone()));
-    if let Some(q) = rec.and_then(|r| r.blocked.as_ref())
-        && needs_code.is_empty()
-    {
-        if sdd.is_open(q) {
-            blocked = blocked.or(Some(Blocked::Raised(q.clone())));
-        } else {
-            needs_code.push(Reason::Resolved(q.clone()));
+    let raised = rec.map(|r| r.blocked.as_slice()).unwrap_or_default();
+    if !raised.is_empty() && needs_code.is_empty() {
+        match raised.iter().find(|q| sdd.is_open(q)) {
+            Some(q) => blocked = blocked.or(Some(Blocked::Raised(q.clone()))),
+            None => needs_code.push(Reason::Resolved(raised.join(", "))),
         }
     }
     let code_changed = rec.and_then(|r| r.code.as_deref()) != Some(code.as_str());
@@ -279,7 +278,7 @@ pub fn unit_plan(repo: &Repo, sdd: &Sdd, unit: &Unit, regions: &GlobalRegions) -
     }
 }
 
-/// The state of every schema 3.0 SDD of `repo` and of each of its units.
+/// The state of every schema 4.0 SDD of `repo` and of each of its units.
 /// `regions` holds the recorded `sdd.md` blobs traces refer to (see
 /// [`GlobalRegions::load`]).
 pub fn plan(repo: &Repo, graph: &Graph, regions: &GlobalRegions) -> Plan {

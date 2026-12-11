@@ -1,9 +1,11 @@
 //! Test passes: an SDD's test sequence in its test checkout.
 //!
-//! A pass runs Bootstrap, then Build; a failure of either ends it. Then Lint
-//! and Test, one after the other, beside the Verification rows, which run
-//! side by side; a failure from Lint on ends nothing, so one pass collects
-//! every failure. Each command holds one token of the run's command pool at
+//! A pass runs Bootstrap, then Build. A failing Bootstrap ends it, since
+//! nothing can run without the environment. A failing Build runs Lint, then
+//! ends it: one pass reports both, and Test and the rows, which need what
+//! Build makes, do not run. Otherwise Lint and Test run one after the
+//! other, beside the Verification rows, which run side by side; a failure
+//! from Lint on ends nothing, so one pass collects every failure. Each command holds one token of the run's command pool at
 //! the pass's priority while it runs, and has its own process group,
 //! `TMPDIR` and log `tests/<slug>/<pass>/<name>.log`. A row that failed while
 //! another command ran is run once more, alone, after the rest; if it passes
@@ -152,7 +154,8 @@ pub fn run_plan(
     let mut steps: Vec<StepRecord> = Vec::new();
     let mut ended = false;
 
-    // Bootstrap, then Build: a failure ends the pass
+    // Bootstrap: a failure ends the pass; Build: a failure runs Lint, then
+    // ends the pass
     for (kind, name, command) in [
         (StepKind::Bootstrap, "bootstrap", &plan.bootstrap),
         (StepKind::Build, "build", &plan.build),
@@ -164,10 +167,20 @@ pub fn run_plan(
                 steps.push(ran.record);
                 if failed {
                     ended = true;
+                    if kind == StepKind::Build
+                        && let Some(lint) = &plan.lint
+                        && !cancel.is_cancelled()
+                        && let Some(ran) = runner.step(StepKind::Lint, "lint", "lint", lint, &[])
+                    {
+                        steps.push(ran.record);
+                    }
                     break;
                 }
             }
-            None => break,
+            None => {
+                ended = true;
+                break;
+            }
         }
     }
 
@@ -177,6 +190,7 @@ pub fn run_plan(
 
     let cancelled = cancel.is_cancelled();
     TestResult {
+        pass: input.pass,
         commit: input.commit.clone(),
         key: input.key.clone(),
         passed: !cancelled && steps.iter().all(|s| s.passed),

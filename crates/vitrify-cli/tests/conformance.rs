@@ -10,7 +10,7 @@
 //!    or `nohup ` first). Help texts, which have no fences, count a line that
 //!    starts with `vitrify ` too.
 //! 2. A candidate whose second word starts with a digit is a version line
-//!    (`vitrify 0.10.0 — …`), not an invocation.
+//!    (`vitrify 0.11.0 — …`), not an invocation.
 //! 3. `[…]` optional groups are dropped, nesting included, and so are `…` and
 //!    `...`. The command ends at a shell operator (`|`, `||`, `>`, `>>`, `2>`,
 //!    `<`, `&&`, `&`, `;`), a `#` comment or a prose marker (`·`, `→`, `—`);
@@ -122,11 +122,26 @@ fn argv(candidate: &str) -> Option<Vec<String>> {
         .replace('…', " ")
         .replace("...", " ");
     let mut words: Vec<String> = Vec::new();
+    // a double-quoted argument is one word, as a shell reads it
+    let mut quoted: Option<String> = None;
     for word in cleaned.split_whitespace() {
+        if let Some(open) = quoted.as_mut() {
+            open.push(' ');
+            open.push_str(word);
+            if word.ends_with('"') {
+                let text = quoted.take().unwrap_or_default();
+                words.push(text.trim_matches('"').to_string());
+            }
+            continue;
+        }
         if STOPS.contains(&word) || word.starts_with('#') || ["→", "—"].contains(&word) {
             break;
         }
-        words.push(word.to_string());
+        if word.starts_with('"') && !(word.len() > 1 && word.ends_with('"')) {
+            quoted = Some(word.to_string());
+            continue;
+        }
+        words.push(word.trim_matches('"').to_string());
     }
     if let Some(last) = words.last_mut() {
         *last = last.trim_end_matches([',', '.', ':', ')']).to_string();
@@ -309,7 +324,7 @@ fn the_briefs_and_schemas_name_every_command_they_teach() {
 fn the_extraction_finds_spans_and_fenced_lines_and_skips_the_rest() {
     let doc = "\
 Run `vitrify plan --json` first, then `vitrify status --follow`.
-A version `vitrify 0.10.0 — build`, a crate `vitrify-cli`, a path `~/.vitrify/x`.
+A version `vitrify 0.11.0 — build`, a crate `vitrify-cli`, a path `~/.vitrify/x`.
 
 ```sh
 $ vitrify lint --json | jq .
@@ -328,7 +343,7 @@ vitrify run outside a block or a span is prose.
         [
             (1, "vitrify plan --json".to_string()),
             (1, "vitrify status --follow".to_string()),
-            (2, "vitrify 0.10.0 — build".to_string()),
+            (2, "vitrify 0.11.0 — build".to_string()),
             (5, "vitrify lint --json | jq .".to_string()),
             (6, "vitrify run &".to_string()),
             (
@@ -376,7 +391,7 @@ fn placeholders_become_valid_values() {
         ["vitrify", "schema", "sdd"]
     );
     assert!(argv("vitrify <command> --help").is_none());
-    assert!(argv("vitrify 0.10.0 — build").is_none());
+    assert!(argv("vitrify 0.11.0 — build").is_none());
 }
 
 #[test]

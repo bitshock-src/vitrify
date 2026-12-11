@@ -31,20 +31,39 @@ worked out from content, so nothing needs listing by hand.
 `In Review`, interviews you in rounds of at most five questions, and revises it. With the default
 `authoring.approval = "human"`, it hands the TDD back to you to approve before the commit. With
 `authoring.approval = "agent"` in `.vitrify/config.toml` or the home file, it instead sets
-`status: Approved` itself once every line of the readiness checklist at the end of
-`vitrify schema tdd` passes except `status is Approved`; if any other line fails, it sharpens that
-line rather than approve. While the TDD is not Approved, its SDDs do not build. A local choice the
+`status: Approved` itself once the TDD meets every readiness criterion at the end of
+`vitrify schema tdd` but the one on its status; when another is not met, it sharpens the TDD
+rather than approve it. While the TDD is not Approved, its SDDs do not build. A local choice the
 TDD leaves open needs no revision: the agent records it as a `D-###`.
+
+**Where a change goes.** Specs are at schema 4.0, decided at their boundaries: a choice that
+another unit, a pre-written test, a Verification row or you depend on is decided in the spec,
+and a choice inside one unit is its session's. In a unit, the Requirements, Constraints and
+Verification rows bind, and the Approach is advice. A rule that concerns a few units goes in their
+Constraints, with its reason, rather than in the Ground Rules, which reach, and regenerate, every
+unit of the SDD.
 
 **Answering a question.** You answer; the agent writes the answer into the text it decides,
 removes the `OPEN(Q-###)` markers, and marks the entry resolved in `decisions.md`. A question
-that needs a design decision goes through the TDD first.
+that needs a design decision goes through the TDD first. A session that stops on the spec asks
+every question at once, each its own `Q-###`, and its unit waits until all of them are answered
+or its spec changes.
 
 **Code written by hand.** When you changed code without changing the spec, nothing needs
 recording: the next run tests your code with that unit's rows and starts no session. When you
 wrote code to meet a spec edit, or made an edit that changes no behavior (a typo, a rewording),
 the agent runs `vitrify stamp <slug>:U-###` so the units are not regenerated. Stamping over a
 behavior change would leave code that does not meet its spec, so the agent will not.
+
+Code that exists only on the work branch, because a run generated it and has not published it,
+is fixed there instead: the agent runs `vitrify edit`, makes the fix in the edit worktree it
+prints, and lands it with `vitrify land -m "<why>"` ([build.md](build.md#the-handoff-loop)).
+Fixed on mainline, it would clash with the run's own copy at publish.
+
+**The `check` command.** An SDD may set `check` among its commands: a fast check, such as a
+compiler's syntax check or a linter, that sessions run on their unit's files through
+`vitrify check`. A change keeps it fast and reading only the files it is given. It decides
+nothing and is not in the test key, so editing it regenerates and re-tests nothing.
 
 ## Reading the plan before the commit
 
@@ -100,16 +119,17 @@ builds it. A change spread over several commits during a run costs extra test pa
 run builds the commit it started from and merges later ones at publish.
 
 **You approve:** every answer to a question and the plan, and, with the default
-`authoring.approval = "human"`, the TDD revision. With `"agent"`, the agent signs off the TDD after
-the readiness checklist passes; you still decide every design question.
+`authoring.approval = "human"`, the TDD revision. With `"agent"`, the agent signs off the TDD once
+it meets the readiness criteria; you still decide every design question.
 
 ## What the agent never does
 
 - edit a `state.json` by hand, or stamp to skip a behavior change;
+- fix on mainline code that exists only on the work branch;
 - commit a change piece by piece;
 - with `authoring.approval = "human"` (the default), set a TDD Approved without your word;
-- with `authoring.approval = "agent"`, set a TDD Approved before every readiness-checklist line but
-  `status is Approved` passes;
+- with `authoring.approval = "agent"`, set a TDD Approved before it meets every readiness
+  criterion but the one on its status;
 - run `vitrify init` or `vitrify probe`.
 
 ## Next

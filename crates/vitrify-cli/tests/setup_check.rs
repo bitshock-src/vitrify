@@ -1,6 +1,6 @@
 //! The set-up check: every command but `init`, on a machine `init` has not
 //! set up, refuses naming `vitrify init`, and a run with no working harness
-//! recorded refuses naming `vitrify probe` (scenario 23). Every command
+//! recorded refuses naming `vitrify probe`. Every command
 //! reads both settings files first, so one that does not parse stops every
 //! command alike.
 
@@ -71,7 +71,7 @@ fn a_home_file_of_another_schema_is_refused_with_its_fix() {
         .assert()
         .code(3)
         .stderr(predicate::str::contains(
-            "has schema = 1; this vitrify reads schema = 2",
+            "has schema = 1; this vitrify reads schema = 3",
         ))
         .stderr(predicate::str::ends_with(
             "config.toml aside, then run vitrify init\n",
@@ -132,7 +132,7 @@ fn a_variable_overrides_both_files() {
 
 #[test]
 fn a_run_with_no_working_harness_recorded_refuses_naming_probe() {
-    // the run half of scenario 23, through the selection `vitrify run` makes
+    // a run with no working harness, through the selection `vitrify run` makes
     let mut m = Machine::new(&["claude"]);
     m.with_env("STUB_FAIL", "claude");
     m.vitrify().arg("init").assert().code(2);
@@ -169,7 +169,14 @@ fn the_stub_streams_like_the_harness_it_stands_in_for() {
             } else {
                 harness::Prompt::Stdin
             },
-            profile: Default::default(),
+            profile: harness::HarnessProfile {
+                repair: harness::RoleProfile {
+                    tools: vec![harness::Tool::Files, harness::Tool::Shell],
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            check: Vec::new(),
         };
         let cmd = selected.command(
             harness::Role::Repair,
@@ -179,6 +186,7 @@ fn the_stub_streams_like_the_harness_it_stands_in_for() {
         let mut child = std::process::Command::new(m.bin.join(&cmd.program));
         child
             .args(&cmd.args)
+            .envs(cmd.env.iter().map(|(k, v)| (k, v)))
             .current_dir(&cmd.cwd)
             .env("STUB_RUN", &command)
             .stdin(std::process::Stdio::piped())
@@ -195,7 +203,8 @@ fn the_stub_streams_like_the_harness_it_stands_in_for() {
         assert!(out.status.success(), "{kind:?}");
         let t = harness::parse_stream(kind, &String::from_utf8_lossy(&out.stdout));
         assert_eq!(t.text, "OK", "{kind:?}");
-        assert_eq!(t.shell_commands, std::slice::from_ref(&command), "{kind:?}");
+        assert_eq!(t.other, std::slice::from_ref(&command), "{kind:?}");
+        assert!(t.refused.is_empty(), "{kind:?}");
         assert_eq!(
             t.cost_usd.is_some(),
             kind != harness::Kind::Codex,

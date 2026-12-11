@@ -14,9 +14,9 @@ const SETTING_VARS: [&str; 10] = [
     "VITRIFY_AUTHORING_APPROVAL",
     "VITRIFY_RUN_WORKERS",
     "VITRIFY_RUN_JOBS",
-    "VITRIFY_RUN_SESSION_TIMEOUT_MINUTES",
-    "VITRIFY_RUN_REPAIR_ATTEMPTS",
     "VITRIFY_RUN_REPAIR_CYCLES",
+    "VITRIFY_RUN_STALL_SECONDS",
+    "VITRIFY_RUN_CHECK_SECONDS",
     "VITRIFY_RUN_WORKTREE_DIR",
     "VITRIFY_LINT_READSET_BUDGET_BYTES",
     "VITRIFY_HARNESS_PREFERRED",
@@ -156,7 +156,6 @@ fn the_budget_comes_from_the_settings() {
 
 #[test]
 fn two_sdds_that_depend_on_each_other_are_an_error_in_both() {
-    // scenario 26, the lint half
     let m = Machine::calc();
     let other = std::fs::read_to_string(m.root().join(SDD))
         .unwrap()
@@ -181,7 +180,6 @@ fn two_sdds_that_depend_on_each_other_are_an_error_in_both() {
 
 #[test]
 fn an_sdd_at_schema_2_2_is_refused_by_name() {
-    // scenario 18, the lint half
     let m = Machine::calc();
     write(
         &m.root(),
@@ -192,7 +190,7 @@ fn an_sdd_at_schema_2_2_is_refused_by_name() {
     assert_eq!(code, 2);
     assert_eq!(
         out,
-        "old: [L1] specs/old/sdd.md:3: schema_version `2.2` is not 3.0 → rewrite the SDD in schema 3.0 and set `schema_version: 3.0` (`vitrify schema sdd`)\n"
+        "old: [L1] specs/old/sdd.md:3: schema_version `2.2` is not 4.0 → rewrite the SDD in schema 4.0 and set `schema_version: 4.0` (`vitrify schema sdd`)\n"
     );
 }
 

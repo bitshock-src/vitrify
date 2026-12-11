@@ -1,0 +1,26 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+Make or reset the edit worktree at the work branch's head, and print its path
+
+Usage: vitrify edit [OPTIONS]
+
+Options:
+      --discard
+          Drop the edit worktree's changes that did not land, then reset it
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   refs/vitrify/work (it needs one), the edit worktree
+Writes:  the edit worktree, <run.worktree_dir>/edit, made or reset at the work branch's
+         head; with --discard, its changes that did not land are dropped
+Prints:  the edit worktree's path
+Exit status: 0 done · 1 error · 3 refused (a run is in progress, no work branch, the
+         edit worktree holds changes that did not land)
+Config:  run.worktree_dir
+Examples:
+  vitrify edit
+  vitrify edit --discard
+Procedure (read it whole): vitrify brief run

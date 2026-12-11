@@ -3,12 +3,16 @@
 //! signals that stop them.
 
 pub mod cmd;
+pub mod control;
+pub mod durations;
 pub mod events;
 pub mod exec;
+pub mod handoff;
 pub mod job;
-pub mod judge;
 pub mod land;
 pub mod lock;
+pub mod notes;
+pub mod partial;
 pub mod pool;
 pub mod publish;
 pub mod record;

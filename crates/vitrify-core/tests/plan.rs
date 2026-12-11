@@ -14,13 +14,13 @@ use vitrify_core::state::{State, TestRecord};
 
 fn sdd_md(slug: &str, extra: &str, rules: &str) -> String {
     format!(
-        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 3.0\nstatus: Active\ntdd: ../../docs/{slug}.md\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\n{rules}\n## Technology Decisions\nt\n"
+        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 4.0\nstatus: Active\ntdd: ../../docs/{slug}.md\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\n{rules}\n## Technology Decisions\nt\n"
     )
 }
 
 fn unit(id: &str, owns: &str, consumes: &str, body: &str, row: &str) -> String {
     format!(
-        "---\nunit: {id}\ntitle: {id}\nowns: [{owns}]\nconsumes: [{consumes}]\n---\n## Requirements\n- **{id}.R1** — {body}\n## Implementation\n- x\n## Verification\n| Covers | Command |\n| --- | --- |\n| all | `{row}` |\n"
+        "---\nunit: {id}\ntitle: {id}\nowns: [{owns}]\nconsumes: [{consumes}]\n---\n## Requirements\n- **{id}.R1** — {body}\n## Approach\n- x\n## Verification\n| Covers | Command |\n| --- | --- |\n| all | `{row}` |\n"
     )
 }
 
@@ -120,8 +120,8 @@ fn published() -> BTreeMap<String, Vec<u8>> {
             st.set_code(&u.id, u.code.clone());
         }
         if slug == "lib" {
-            st.set_blocked("U-003", Some("Q-002".into()));
-            st.set_blocked("U-004", Some("Q-003".into()));
+            st.set_blocked("U-003", vec!["Q-002".into()]);
+            st.set_blocked("U-004", vec!["Q-003".into()]);
         }
         st.set_test(TestRecord {
             key: hash::test_key(&repo, &graph, sdd, &defaults),

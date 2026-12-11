@@ -1,4 +1,4 @@
-//! The stub-worker as a session and as the judge, run directly: a tiny SDD
+//! The stub-worker as a session, run directly: a tiny SDD
 //! bundle in a worktree, a reference tree and defects beside it, and every
 //! scripted action.
 
@@ -38,7 +38,7 @@ fn bed() -> Bed {
     write(
         &wt,
         "specs/calc/sdd.md",
-        "---\nsdd: calc\ntitle: Calc\nschema_version: 3.0\n---\n\n## Overview\n",
+        "---\nsdd: calc\ntitle: Calc\nschema_version: 4.0\n---\n\n## Overview\n",
     );
     write(
         &wt,
@@ -152,8 +152,8 @@ impl Bed {
         self.claude("vitrify generate calc:U-001\n\nthe brief\n", script)
     }
 
-    fn judge(&self, script: &str) -> Ran {
-        self.claude("vitrify judge calc\n\nthe brief\n", script)
+    fn sdd_repair(&self, script: &str) -> Ran {
+        self.claude("vitrify repair calc\n\nthe brief\n", script)
     }
 
     fn log_lines(&self) -> Vec<Vec<String>> {
@@ -179,9 +179,9 @@ fn without_a_rule_a_session_copies_its_owned_reference_files() {
     assert_eq!(ran.writes(), ["src/calc/add.py", "tests/gen/test_add.py"]);
     let t = ran.transcript();
     assert_eq!(t.cost_usd, Some(0.01));
-    assert!(t.shell_commands.is_empty());
+    assert!(t.commands().is_empty());
     let r = ran.report();
-    assert_eq!((r.unit.as_str(), r.outcome), ("U-001", Outcome::Done));
+    assert_eq!((r.unit(), r.outcome), (Some("U-001"), Outcome::Done));
     // every line of the stream is one JSON object, init first, result last
     let events: Vec<serde_json::Value> = ran
         .stdout
@@ -250,24 +250,33 @@ fn outside_writes_and_shell_runs_with_a_tool_call_exec_without() {
     );
     assert_eq!(read(&b.wt, "shell.txt").unwrap(), "hi\n");
     assert_eq!(read(&b.wt, "exec.txt").unwrap(), "quiet\n");
-    assert_eq!(ran.transcript().shell_commands, ["echo hi > shell.txt"]);
+    assert_eq!(ran.transcript().other, ["echo hi > shell.txt"]);
     assert!(ran.stdout.contains("tool_result"));
     assert!(!ran.stdout.contains("exec.txt"), "exec logs no tool call");
 }
 
 #[test]
-fn question_and_environment_report_blocked() {
+fn questions_environment_and_elsewhere_report_blocked() {
     let b = bed();
-    let r = b.generate("calc:U-001#*=question:Which rounding?").report();
+    let r = b
+        .generate("calc:U-001#*=question:Which rounding?+question:Signed?")
+        .report();
     assert_eq!(r.outcome, Outcome::Blocked);
-    assert_eq!(r.question.as_deref(), Some("Which rounding?"));
+    let asked: Vec<&str> = r.questions.iter().map(|q| q.question.as_str()).collect();
+    assert_eq!(asked, ["Which rounding?", "Signed?"]);
     let r = b
         .generate("calc:U-001#*=environment:python3 is missing")
         .report();
     assert_eq!(
-        (r.outcome, r.question, r.environment.as_deref()),
-        (Outcome::Blocked, None, Some("python3 is missing"))
+        (r.outcome, r.questions.len(), r.environment.as_deref()),
+        (Outcome::Blocked, 0, Some("python3 is missing"))
     );
+    let r = b
+        .generate("calc:U-001#*=copy+elsewhere:calc/errors.py lacks CODES+problem:a stray import+decide:kept a list")
+        .report();
+    assert_eq!(r.elsewhere.as_deref(), Some("calc/errors.py lacks CODES"));
+    assert_eq!(r.problems, ["a stray import"]);
+    assert_eq!(r.decisions, ["kept a list"]);
 }
 
 #[test]
@@ -326,36 +335,24 @@ fn sleep_comes_first_and_the_cost_is_scripted() {
 }
 
 #[test]
-fn the_judge_answers_its_scripted_verdict() {
+fn a_repair_of_a_whole_sdd_copies_every_unit_of_its_scope_and_reports_its_sdd() {
     let b = bed();
-    let json = r#"{"actions":[{"unit":"calc:U-001","do":"repair","hint":"subtracts"}],"environment":null}"#;
-    let v = prompt::parse_verdict(
-        &b.judge(&format!("judge:calc#1=verdict:{json}"))
-            .transcript()
-            .text,
-    )
-    .unwrap();
-    assert_eq!(v.actions[0].unit, "calc:U-001");
-    // from a file, at its second ask
-    write(&b.wt, "verdict.json", json);
-    let ran = b.judge("judge:calc#2=verdict:@verdict.json");
-    assert_eq!(prompt::parse_verdict(&ran.transcript().text).unwrap(), v);
-    // unreadable: prose, no JSON
-    let ran = b.judge("judge:calc#*=unreadable");
-    assert_eq!(
-        prompt::parse_verdict(&ran.transcript().text),
-        Err(prompt::ParseError::NoObject)
-    );
-    assert!(b.state.join("calc-judge-3").exists());
-    assert_eq!(b.log_lines()[0][..4], ["start", "judge", "calc", "1"]);
-}
-
-#[test]
-fn a_judge_with_no_rule_names_the_missing_script() {
-    let b = bed();
-    let v = prompt::parse_verdict(&b.judge("").transcript().text).unwrap();
-    assert!(v.actions.is_empty());
-    assert_eq!(v.environment.as_deref(), Some("stub judge has no script"));
+    let ran = b.sdd_repair("");
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    assert!(read(&b.wt, "src/calc/add.py").is_some());
+    let r = ran.report();
+    assert_eq!(r.subject, prompt::Subject::Sdd("calc".into()));
+    assert_eq!(r.outcome, Outcome::Done);
+    assert!(b.state.join("calc-repair-1").exists());
+    assert_eq!(b.log_lines()[0][..4], ["start", "repair", "calc", "1"]);
+    // its questions name the unit they park: the first unit, or the one
+    // a question starts with
+    let r = b
+        .sdd_repair("calc:repair#*=question:Which rounding?+question:other:U-002 Which base?")
+        .report();
+    let named: Vec<Option<&str>> = r.questions.iter().map(|q| q.unit.as_deref()).collect();
+    assert_eq!(named, [Some("calc:U-001"), Some("other:U-002")]);
+    assert_eq!(r.questions[1].question, "Which base?");
 }
 
 #[test]
@@ -389,7 +386,7 @@ fn codex_and_opencode_streams_read_the_same() {
         "calc:U-001#*=copy+shell:true",
     );
     let t = harness::parse_stream(Kind::Codex, &ran.stdout);
-    assert_eq!(t.shell_commands, ["true"]);
+    assert_eq!(t.other, ["true"]);
     assert!(prompt::parse_report(&t.text).is_ok(), "{}", ran.stdout);
     let ran = b.run_as(
         "opencode",

@@ -1,4 +1,4 @@
-//! `vitrify run` end to end, milestone 3: generation, one test pass per SDD,
+//! `vitrify run` end to end: generation, one test pass per SDD,
 //! publishing (locally and through `origin`), the primary checkout's
 //! follow, the start's refusals and the harness check. The stub worker
 //! stands in for the harness; nothing reaches a model or the network.
@@ -6,7 +6,6 @@
 mod support;
 
 use std::process::Output;
-use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use support::Env;
@@ -90,16 +89,6 @@ fn append(env: &Env, path: &str, line: &str) {
     env.write(path, &text);
 }
 
-/// A bound on wall time: the target locally, a looser one on CI, whose
-/// shared runners are several times slower at git than a workstation.
-fn bound(local: Duration) -> Duration {
-    if std::env::var_os("CI").is_some() {
-        local * 5
-    } else {
-        local
-    }
-}
-
 const TOKENIZER_ROW: &str = "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_tokenizer.py";
 
 // ---- 1, 2: from nothing, then again --------------------------------------
@@ -136,15 +125,12 @@ fn calc_from_nothing_completes_in_one_publish() {
 fn a_second_run_is_complete_at_once() {
     let env = Env::calc();
     run(&env, 0);
-    let started = Instant::now();
     let out = run(&env, 0);
-    let took = started.elapsed();
     assert!(
         stdout(&out).trim_end().ends_with("Complete."),
         "{}",
         stdout(&out)
     );
-    assert!(took < bound(Duration::from_secs(1)), "took {took:?}");
     let events = env.events();
     assert!(named(&events, "dispatched").is_empty(), "{events:#?}");
     assert!(named(&events, "test-started").is_empty(), "{events:#?}");
@@ -394,7 +380,7 @@ fn an_sdd_at_another_schema_is_refused() {
     let sdd = env.read("specs/calc/sdd.md").unwrap();
     env.write(
         "specs/calc/sdd.md",
-        &sdd.replace("schema_version: 3.0", "schema_version: 2.2"),
+        &sdd.replace("schema_version: 4.0", "schema_version: 2.2"),
     );
     env.commit_all("an old schema");
     let out = run(&env, 3);

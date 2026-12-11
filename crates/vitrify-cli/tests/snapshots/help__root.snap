@@ -12,7 +12,8 @@ walks through the rest.
 
 Machine  init · probe
 Author   new · schema · lint · plan · stamp
-Build    run · status
+Build    run · status · repair · edit · land
+Session  check · note
 Agents   brief
 
 Every command's --help says what it reads, writes and prints, and its exit status.

@@ -1,6 +1,6 @@
 //! The plan report on an in-memory repository with every kind of line:
 //! units to generate, a unit blocked on a question, a cycle between two SDDs
-//! (scenario 26) and an SDD downstream of it, a Draft SDD, notes for
+//! and an SDD downstream of it, a Draft SDD, notes for
 //! reading-set headroom, a missing `inputs` and `run.workers`, the graph, a
 //! unit the work branch supplies, and an uncommitted file. Text and JSON.
 
@@ -14,13 +14,13 @@ use vitrify_core::spec::Repo;
 
 fn sdd_md(slug: &str, status: &str, extra: &str) -> String {
     format!(
-        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 3.0\nstatus: {status}\ntdd: ../../docs/{slug}.md\nscope_roots: [{slug}/]\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
+        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 4.0\nstatus: {status}\ntdd: ../../docs/{slug}.md\nscope_roots: [{slug}/]\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
     )
 }
 
 fn unit(id: &str, owns: &str, body: &str) -> String {
     format!(
-        "---\nunit: {id}\ntitle: {id}\nowns: [{owns}]\nconsumes: []\n---\n## Requirements\n- **{id}.R1** — {body}\n## Implementation\n- x\n## Verification\n| Covers | Command |\n| --- | --- |\n| all | `true` |\n"
+        "---\nunit: {id}\ntitle: {id}\nowns: [{owns}]\nconsumes: []\n---\n## Requirements\n- **{id}.R1** — {body}\n## Approach\n- x\n## Verification\n| Covers | Command |\n| --- | --- |\n| all | `true` |\n"
     )
 }
 

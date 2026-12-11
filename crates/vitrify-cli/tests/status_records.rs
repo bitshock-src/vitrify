@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 
 use vitrify_cli::engine::events::{
-    Event, EventLog, EventTail, Placed, Record, Role, format_stamp, format_utc, read_events,
+    Event, EventLog, EventTail, Record, Role, format_stamp, format_utc, read_events,
 };
 use vitrify_cli::engine::lock::{RunLock, is_held};
 use vitrify_cli::engine::record::{Recorder, RunInfo};
 use vitrify_cli::engine::report::{
-    Failures, Figures, FirstPass, Flaky, Outcome, Report, SddLine, Sessions, Verdict, duration,
+    Failures, Figures, FirstPass, Flaky, Outcome, Report, Reported, RoleLine, SddLine, Sessions,
+    Verdict, WorkRef, duration,
 };
 use vitrify_cli::engine::runs::{self, KEEP_RUNS, RunDir};
 use vitrify_cli::engine::snapshot::{
@@ -18,6 +19,7 @@ use vitrify_cli::engine::snapshot::{
 pub fn blocked_report() -> Report {
     Report {
         verdict: Verdict::Blocked,
+        mode: "repair".into(),
         sdds: vec![
             SddLine {
                 slug: "calc".into(),
@@ -40,7 +42,9 @@ pub fn blocked_report() -> Report {
             SddLine {
                 slug: "web".into(),
                 outcome: Outcome::Blocked {
-                    detail: "U-004 asks Q-012: \"Is a refund in the original currency?\" (specs/web/decisions.md)".into(),
+                    detail: "U-004 asks Q-012: \"Is a refund in the original currency?\"".into(),
+                    leads: vec!["U-004".into(), "calc:U-002".into()],
+                    bundle: Some(".vitrify/runs/run-20261127T101500Z-p4242/handoff/web.md".into()),
                 },
             },
             SddLine {
@@ -53,6 +57,26 @@ pub fn blocked_report() -> Report {
             command: "pytest tests/test_io.py".into(),
         }],
         notes: vec![],
+        work: Some(WorkRef {
+            head: "c3d4e5f6a1b2".into(),
+            base: "0123456789ab".into(),
+        }),
+        roles: vec![
+            RoleLine {
+                role: "generate".into(),
+                model: "opus".into(),
+                effort: "medium".into(),
+                brief: "lean".into(),
+                tools: vec!["files".into(), "check".into(), "agents".into()],
+            },
+            RoleLine {
+                role: "repair".into(),
+                model: "opus".into(),
+                effort: "high".into(),
+                brief: "lean".into(),
+                tools: vec!["files".into(), "check".into(), "agents".into()],
+            },
+        ],
         figures: Figures {
             first_pass: FirstPass {
                 tested: 2,
@@ -63,7 +87,7 @@ pub fn blocked_report() -> Report {
             failures: Failures {
                 total: 1,
                 by_path: 1,
-                by_judge: 0,
+                unplaced: 0,
                 across_units: 0,
                 repairs_fixed: 1,
                 repairs: 1,
@@ -72,7 +96,15 @@ pub fn blocked_report() -> Report {
                 total: 5,
                 generate: 4,
                 repair: 1,
-                generate_ran_commands: 0,
+                checks: 12,
+                checks_refused: 2,
+                checks_capped: 1,
+                outside: 0,
+            },
+            reported: Reported {
+                problems: 2,
+                decisions: 7,
+                questions: 1,
             },
             wall_seconds: 12 * 60 + 5,
             generate_seconds: 2 * 60 + 10,
@@ -86,6 +118,9 @@ pub fn blocked_report() -> Report {
 pub fn complete_report() -> Report {
     Report {
         verdict: Verdict::Complete,
+        mode: "repair".into(),
+        work: None,
+        roles: vec![],
         sdds: vec![
             SddLine {
                 slug: "calculator-core".into(),
@@ -115,8 +150,12 @@ pub fn complete_report() -> Report {
                 total: 2,
                 generate: 2,
                 repair: 0,
-                generate_ran_commands: 1,
+                checks: 0,
+                checks_refused: 0,
+                checks_capped: 0,
+                outside: 1,
             },
+            reported: Reported::default(),
             wall_seconds: 45,
             generate_seconds: 30,
             test_seconds: 3725,
@@ -132,6 +171,8 @@ pub fn info() -> RunInfo {
         mainline: "main".into(),
         remote: Some("origin".into()),
         harness: "claude".into(),
+        mode: "handoff".into(),
+        roles: vec![],
         workers: 20,
         jobs: 8,
         sdds: BTreeMap::from([
@@ -159,12 +200,15 @@ fn report_renders_the_blocked_run_of_the_plan() {
 Blocked.
   calc   published  a1b2c3d  generated 3 · repaired 1 · 2 test passes
   api    published  b2c3d4e  1 test pass
-  web    blocked    U-004 asks Q-012: \"Is a refund in the original currency?\" (specs/web/decisions.md)
+  web    blocked    U-004 asks Q-012: \"Is a refund in the original currency?\" · leads U-004, calc:U-002 · .vitrify/runs/run-20261127T101500Z-p4242/handoff/web.md
   docs   clean
   flaky  calc row `pytest tests/test_io.py` failed beside others and passed alone
+  work   refs/vitrify/work at c3d4e5f (kept)
 first pass  1 of 2 tested SDDs passed their first test pass · 2 of 3 generated units needed no repair
-failures    1: 1 attributed by path, 0 by the judge · 0 across units · repairs that fixed their failure: 1 of 1
-sessions    5: 4 generate, 1 repair · generate sessions that ran commands: 0
+failures    1: 1 placed by path, 0 unplaced · 0 across units · repairs that fixed their failure: 1 of 1
+sessions    5: 4 generate, 1 repair · checks 12 (2 refused, 1 capped) · commands outside vitrify check 0
+reported    problems 2 · decisions 7 · questions 1
+roles       generate opus/medium lean · repair opus/high lean
 12m05s · generate 2m10s · test 9m10s · 1 repair cycle · $2.61
 ";
     assert_eq!(blocked_report().render(), expected);
@@ -200,12 +244,15 @@ fn utc_times_are_formatted_without_a_date_crate() {
 fn sample_events() -> Vec<Event> {
     vec![
         Event::RunStarted {
+            format: 2,
             job: "run-20261127T101500Z-p4242".into(),
             pid: 4242,
             base: "0123456789abcdef".into(),
             mainline: "main".into(),
             remote: None,
             harness: "claude".into(),
+            mode: "repair".into(),
+            roles: blocked_report().roles,
             workers: 20,
             jobs: 8,
         },
@@ -222,6 +269,7 @@ fn sample_events() -> Vec<Event> {
             attempt: 1,
             files: 2,
             dropped: vec!["tests/x.py".into()],
+            conflicts: vec![],
             commands: vec!["pytest -q".into()],
         },
         Event::SessionFailed {
@@ -232,6 +280,8 @@ fn sample_events() -> Vec<Event> {
             cause: "no report".into(),
             log: Some("sessions/calc-U-005-1.out".into()),
             retry: true,
+            stopped: Some("silent".into()),
+            retry_after: None,
         },
         Event::Blocked {
             sdd: "web".into(),
@@ -264,20 +314,20 @@ fn sample_events() -> Vec<Event> {
             sdd: "calc".into(),
             step: "test".into(),
             units: vec!["calc:U-004".into()],
-            placed: Placed::Judge,
             across_units: true,
         },
-        Event::Judged {
+        Event::Dispatched {
             sdd: "calc".into(),
-            repair: vec!["calc:U-004".into()],
-            block: vec![],
-            environment: None,
+            unit: String::new(),
+            role: Role::Repair,
+            attempt: 1,
         },
         Event::Published {
             sdd: "calc".into(),
             commit: "a1b2c3d4e5f6".into(),
             generated: vec!["U-004".into()],
             repaired: vec![],
+            hand_fixed: vec!["U-005".into()],
             test_passes: 2,
             behind: None,
         },
@@ -319,7 +369,7 @@ fn events_round_trip_one_object_per_line() {
             "step",
             "test-finished",
             "attributed",
-            "judged",
+            "dispatched",
             "published",
             "run-ended"
         ]
@@ -383,6 +433,7 @@ fn a_missing_events_file_has_no_events() {
 
 fn snapshot() -> Snapshot {
     Snapshot {
+        format: 2,
         job: "run-20261127T101500Z-p4242".into(),
         pid: 4242,
         process_groups: vec![ProcessGroup {
@@ -393,9 +444,11 @@ fn snapshot() -> Snapshot {
         ended: None,
         state: RunState::Running,
         exit: None,
+        mode: "repair".into(),
         mainline: "main".into(),
         remote: None,
         harness: "claude".into(),
+        roles: vec![],
         workers: 20,
         jobs: 8,
         sdds: info().sdds,
@@ -412,6 +465,8 @@ fn snapshot() -> Snapshot {
             command: "pytest -q".into(),
             log: ".vitrify/runs/x/tests/calc/1/test.log".into(),
         }],
+        handoff: BTreeMap::new(),
+        work: None,
         report: None,
     }
 }

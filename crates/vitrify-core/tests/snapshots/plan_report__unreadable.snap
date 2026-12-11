@@ -4,4 +4,4 @@ expression: "found.join(\"\\n\")"
 ---
 specs/x/state.json: EOF while parsing an object at line 1 column 1 → fix the file; `vitrify lint` lists every problem
 specs/x/units/U-001-a.md: the unit has no front matter between `---` lines → fix the file; `vitrify lint` lists every problem
-specs/y/sdd.md: schema_version `2.2` is not 3.0 → rewrite the SDD in schema 3.0 (`vitrify schema`)
+specs/y/sdd.md: schema_version `2.2` is not 4.0 → rewrite the SDD in schema 4.0 and set `schema_version: 4.0` (`vitrify schema sdd`)

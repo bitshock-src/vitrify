@@ -7,5 +7,3 @@
   Affects U-002; restated in C-002.
 
 ## Questions
-
-None.

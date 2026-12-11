@@ -62,7 +62,7 @@ fn stamping_an_sdd_stamps_every_unit_and_keeps_what_state_json_had() {
     c.add_code();
     let mut st = State::default();
     st.set_code("U-004", "a1b2c3d4e5f6");
-    st.set_blocked("U-003", Some("Q-007".into()));
+    st.set_blocked("U-003", vec!["Q-007".into()]);
     c.write(STATE, &st.to_json());
     let out = c.run(&["stamp", "--sdd", "calc"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -77,9 +77,8 @@ fn stamping_an_sdd_stamps_every_unit_and_keeps_what_state_json_had() {
         st.unit("U-004").unwrap().code.as_deref(),
         Some("a1b2c3d4e5f6")
     );
-    assert_eq!(
-        st.unit("U-003").unwrap().blocked,
-        None,
+    assert!(
+        st.unit("U-003").unwrap().blocked.is_empty(),
         "the stamp clears a raised question"
     );
     c.commit("calc: hand-written code");

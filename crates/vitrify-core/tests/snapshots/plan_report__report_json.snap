@@ -101,7 +101,7 @@ expression: r.to_json()
       "kind": "reading-set",
       "sdd": "lib",
       "unit": "U-003",
-      "text": "reading set 1.9 of 2.0 KiB"
+      "text": "reading set 1.8 of 2.0 KiB"
     },
     {
       "kind": "inputs",

@@ -1,5 +1,6 @@
-//! Repair helpers: a failing pass's steps placed on units, by the rows that
-//! failed and the paths their output names (`vitrify_core::attribute`).
+//! Repair helpers: a failing pass's steps placed on units, as leads, by the
+//! rows that failed and the paths their output names, within the failing
+//! SDD and its upstream SDDs (`vitrify_core::attribute`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -10,13 +11,15 @@ use vitrify_core::spec;
 use super::job::{Attribution, Placement, StepKind, TestResult, UnitRef};
 
 /// Places the failing steps of `result`, a pass of SDD `sdd` run in the
-/// test checkout `checkout`, on units of `specs`; `changed` holds the units
-/// whose code changed in this run. The run's wiring calls it with the
-/// specs at the work head and the SDD's test checkout.
+/// test checkout `checkout`, on units of `specs` within `scope` (the SDD
+/// and its upstream SDDs); `changed` holds the units whose code changed in
+/// this run. The run's wiring calls it with the specs at the work head and
+/// the SDD's test checkout.
 pub fn attribute_in(
     specs: &spec::Repo,
     checkout: &Path,
     sdd: &str,
+    scope: &[String],
     result: &TestResult,
     changed: &BTreeSet<UnitRef>,
 ) -> Attribution {
@@ -41,7 +44,8 @@ pub fn attribute_in(
         .iter()
         .map(|u| (u.sdd.clone(), u.unit.clone()))
         .collect();
-    let placed = core::attribute(specs, sdd, &failed, &[&given, &resolved], &changed);
+    let scope: Vec<&str> = scope.iter().map(String::as_str).collect();
+    let placed = core::attribute(specs, sdd, &scope, &failed, &[&given, &resolved], &changed);
     Attribution {
         placed: placed
             .placed
@@ -60,13 +64,22 @@ pub fn attribute_in(
     }
 }
 
-/// Places the failing steps of `result` on units of the run's spec model,
-/// reading absolute paths in its output against the SDD's test checkout.
+/// Places the failing steps of `result` on units of the run's spec model
+/// within `scope`, reading absolute paths in its output against the SDD's
+/// test checkout.
 pub fn attribute(
     ctx: &super::exec::RunCtx,
     sdd: &str,
+    scope: &[String],
     result: &TestResult,
     changed: &BTreeSet<UnitRef>,
 ) -> Attribution {
-    attribute_in(&ctx.specs(), &ctx.tests.path(sdd), sdd, result, changed)
+    attribute_in(
+        &ctx.specs(),
+        &ctx.tests.path(sdd),
+        sdd,
+        scope,
+        result,
+        changed,
+    )
 }

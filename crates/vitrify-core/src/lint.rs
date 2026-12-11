@@ -8,12 +8,12 @@
 //!
 //! | Check | Finds |
 //! |---|---|
-//! | L1 Format | every problem the spec model recorded while reading the files: front matter that does not parse, a `schema_version` other than 3.0, a missing key, a malformed or duplicate id or file name, a slug two SDDs share, a `state.json` that does not parse |
+//! | L1 Format | a note for a `decisions.md` without a final newline; every problem the spec model recorded while reading the files: front matter that does not parse, a `schema_version` other than 4.0, a 4.0 unit with `## Implementation`, a missing key, a malformed or duplicate id or file name, a slug two SDDs share, a `state.json` that does not parse |
 //! | L2 Scope | scope roots shared between SDDs; an SDD directory inside a scope root; `tests:` or `unmanaged:` outside the scope roots, or overlapping each other |
 //! | L3 Ownership | two units' `owns` globs that can match one path; an `owns` glob outside the scope roots or overlapping `unmanaged`; a file under a scope root that is not owned, not a test and not `unmanaged` |
 //! | L4 References | a `consumes` entry that does not resolve; a `Producer:` naming no unit; an Active SDD consuming a contract of, or depending on, a Draft SDD; an unknown `depends_on` slug; a cycle, in every SDD on it |
 //! | L5 Reading set | a reading set over budget; a note when it is over 90% of it |
-//! | L6 Coverage | a requirement no row covers; a unit or contract missing a region |
+//! | L6 Coverage | a requirement no row covers; a unit without `## Requirements` or `## Verification`; a contract missing a region |
 //! | L7 Questions | an `OPEN(Q-###)` naming no entry; a note for each unit an open question blocks |
 //! | L8 TDD and commands | a `tdd:` naming no file; an Active SDD whose TDD is not Approved; a missing command key |
 //! | note | `inputs` left out |
@@ -285,7 +285,13 @@ fn fix_for(d: &Diagnostic) -> String {
         "`vitrify schema tdd`"
     };
     if m.starts_with("schema_version") {
-        "rewrite the SDD in schema 3.0 and set `schema_version: 3.0` (`vitrify schema sdd`)".into()
+        "rewrite the SDD in schema 4.0 and set `schema_version: 4.0` (`vitrify schema sdd`)".into()
+    } else if has("splits Implementation") {
+        "move each binding line (an exact surface or a prohibition, with its reason) to `## Constraints` and the rest to `## Approach` (`vitrify schema sdd`, §4)".into()
+    } else if has("this vitrify reads format") {
+        format!(
+            "delete it (`git rm {p}`), after answering any open question a session raised, then run `vitrify stamp --sdd <slug>` if its code meets its spec (the 0.11.0 upgrade note)"
+        )
     } else if m.starts_with("state.json") {
         format!("restore it from git (`git checkout -- {p}`): only vitrify writes `state.json`")
     } else if m.starts_with("slug") && has("is also the slug of") {
@@ -340,7 +346,7 @@ fn fix_for(d: &Diagnostic) -> String {
     } else if has("regular file") {
         "replace it with a regular file".into()
     } else if has("command") {
-        "write `commands:` as a map of bootstrap, build, lint and test, each a shell command or `none`"
+        "write `commands:` as a map of bootstrap, build, lint and test, and optionally check, each a shell command or `none`"
             .into()
     } else if has("`scope_roots` is empty") {
         "list the files and directories this SDD governs in `scope_roots:`".into()
@@ -654,14 +660,14 @@ fn reading_sets(repo: &Repo, s: &Sdd, budget: usize, out: &mut Out) {
 
 fn coverage(s: &Sdd, out: &mut Out) {
     for u in &s.units {
-        for h in ["Requirements", "Implementation", "Verification"] {
+        for h in ["Requirements", "Verification"] {
             if !u.has_section(h) {
                 out.error(
                     s,
                     Check::L6,
                     &u.id,
                     &format!("has no `## {h}` region"),
-                    "give the unit `## Requirements`, `## Implementation` and `## Verification` (`vitrify schema sdd`, §4)",
+                    "give the unit `## Requirements` and `## Verification`, with `## Constraints` and `## Approach` where it needs them (`vitrify schema sdd`, §4)",
                 );
             }
         }
@@ -732,8 +738,12 @@ fn questions(s: &Sdd, out: &mut Out) {
             .state
             .as_ref()
             .and_then(|st| st.units.get(&u.id))
-            .and_then(|r| r.blocked.as_deref());
-        if let Some(q) = raised.filter(|q| s.is_open(q) && !blocked.contains(q)) {
+            .map(|r| r.blocked.as_slice())
+            .unwrap_or_default();
+        for q in raised
+            .iter()
+            .filter(|q| s.is_open(q) && !blocked.contains(q.as_str()))
+        {
             out.note(
                 s,
                 Check::L7,
@@ -750,6 +760,15 @@ fn questions(s: &Sdd, out: &mut Out) {
             .filter(|m| d.get(&m.question).is_none())
         {
             dangling(out, "decisions.md", &m.question);
+        }
+        if !d.final_newline {
+            out.note(
+                s,
+                Check::L1,
+                &d.file.path,
+                "has no final newline, so the run's first appended question would add one to your last line",
+                "end the file with a newline, in your own commit",
+            );
         }
     }
 }

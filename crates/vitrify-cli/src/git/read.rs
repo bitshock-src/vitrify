@@ -121,6 +121,24 @@ impl Repo {
 
     /// The paths that differ between two commits (`diff --name-only
     /// --no-renames -z`): a rename lists both its sides.
+    /// What commit `commit` changed against its first parent, as a unified
+    /// diff.
+    pub fn diff_commit(&self, commit: &str) -> Result<String> {
+        check_rev(commit)?;
+        let parent = format!("{commit}^");
+        self.call([
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-renames",
+            parent.as_str(),
+            commit,
+            "--",
+        ])
+        .ok()
+        .map(|b| lossy(&b))
+    }
+
     pub fn changed_paths(&self, from: &str, to: &str) -> Result<Vec<String>> {
         check_rev(from)?;
         check_rev(to)?;

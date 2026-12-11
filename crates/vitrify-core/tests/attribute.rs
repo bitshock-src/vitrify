@@ -36,11 +36,30 @@ fn command(step: usize, output: &str) -> Failed<'_> {
     }
 }
 
+/// The SDD and its upstream SDDs, as the run passes them: b reads a.
+fn scope(sdd: &str) -> Vec<&str> {
+    match sdd {
+        "b" => vec!["a", "b"],
+        s => vec![s],
+    }
+}
+
 fn place(repo: &Repo, sdd: &str, failed: &[Failed<'_>], changed: &[UnitKey]) -> Attributed {
+    place_in(repo, sdd, &scope(sdd), failed, changed)
+}
+
+fn place_in(
+    repo: &Repo,
+    sdd: &str,
+    scope: &[&str],
+    failed: &[Failed<'_>],
+    changed: &[UnitKey],
+) -> Attributed {
     let changed: BTreeSet<UnitKey> = changed.iter().cloned().collect();
     attribute(
         repo,
         sdd,
+        scope,
         failed,
         &[CO, "/private/tmp/wt/test-pkg"],
         &changed,
@@ -90,7 +109,7 @@ fn a_command_goes_to_the_owner_of_the_repository_path_its_output_names() {
 
 #[test]
 fn a_tail_of_a_path_after_a_slash_names_it() {
-    // scenario 29: Lint runs from pkg/, so its output names pkg/tally/count.py
+    // Lint runs from pkg/, so its output names pkg/tally/count.py
     // as tally/count.py
     let repo = trio(true);
     let lint = "*** Error compiling 'tally/count.py'...\n  File \"tally/count.py\", line 15\n\
@@ -221,5 +240,95 @@ fn a_literal_owned_path_names_its_file_before_it_exists() {
     assert_eq!(
         place(&repo, "a", &[command(0, build)], &[]),
         one(&[u("a", "U-002")], 0)
+    );
+}
+
+#[test]
+fn an_sdd_outside_the_scope_is_never_placed() {
+    // a's files named in pkg's output: pkg does not read a, so the output
+    // places nothing on a
+    let repo = trio(true);
+    let test = "  File \"/tmp/wt/test-pkg/a/words.py\", line 3";
+    assert_eq!(place(&repo, "pkg", &[command(0, test)], &[]).unplaced, [0]);
+    // and a downstream SDD's files are outside an upstream SDD's scope
+    let test = "  File \"b/summary.py\", line 3";
+    assert_eq!(place(&repo, "a", &[command(0, test)], &[]).unplaced, [0]);
+}
+
+#[test]
+fn an_upstream_sdds_file_places_on_its_owner() {
+    let repo = trio(true);
+    let test = "  File \"a/slug.py\", line 7, in slugify";
+    assert_eq!(
+        place(&repo, "b", &[command(2, test)], &[]),
+        one(&[u("a", "U-002")], 2)
+    );
+}
+
+/// Two SDDs, y reading x, whose units own files that end alike: each owns
+/// its `uv.lock` and its `tests/test_cli.py`.
+fn two_sdds() -> Repo {
+    let sdd = |slug: &str, deps: &str| {
+        format!(
+            "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 4.0\nstatus: Active\ntdd: ../../t.md\nscope_roots: [{slug}/]\ndepends_on: [{deps}]\ninputs: []\ncommands:\n  bootstrap: uv sync\n  build: none\n  lint: none\n  test: none\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
+        )
+    };
+    let unit = |slug: &str| {
+        format!(
+            "---\nunit: U-001\ntitle: env\nowns: [{slug}/uv.lock, {slug}/tests/test_cli.py]\n---\n## Requirements\n- **U-001.R1** — a\n## Verification\n| Covers | Command |\n|---|---|\n| R1 | `true` |\n"
+        )
+    };
+    let files = [
+        ("specs/x/sdd.md".to_string(), sdd("x", "")),
+        ("specs/x/units/U-001-env.md".to_string(), unit("x")),
+        ("specs/y/sdd.md".to_string(), sdd("y", "x")),
+        ("specs/y/units/U-001-env.md".to_string(), unit("y")),
+        ("x/uv.lock".to_string(), "lock".to_string()),
+        ("y/uv.lock".to_string(), "lock".to_string()),
+    ];
+    let map: std::collections::BTreeMap<String, Vec<u8>> = files
+        .iter()
+        .map(|(p, t)| (p.clone(), t.as_bytes().to_vec()))
+        .collect();
+    let ids = common::git_blob_ids(&map);
+    let (tree, mut loader) = common::tree_of(&map, &ids);
+    spec::discover(tree, &mut loader).unwrap()
+}
+
+#[test]
+fn a_tail_shared_by_two_sdds_of_the_scope_places_nothing() {
+    let repo = two_sdds();
+    let test = "FAILED tests/test_cli.py::test_run - AssertionError";
+    let r = place_in(&repo, "y", &["x", "y"], &[command(1, test)], &[]);
+    assert!(r.placed.is_empty(), "{r:?}");
+    assert_eq!(r.unplaced, [1]);
+    // within one SDD's scope the tail is its own file's
+    assert_eq!(
+        place_in(&repo, "x", &["x"], &[command(1, test)], &[]),
+        one(&[u("x", "U-001")], 1)
+    );
+    // the full repository path of a file still places, whatever its tail
+    let full = "FAILED y/tests/test_cli.py::test_run";
+    assert_eq!(
+        place_in(&repo, "y", &["x", "y"], &[command(1, full)], &[]),
+        one(&[u("y", "U-001")], 1)
+    );
+}
+
+#[test]
+fn s5s_shape_a_lock_file_owned_under_several_sdds_is_unplaced() {
+    // trial S5: Bootstrap's output named `uv.lock`, which units of several
+    // SDDs own under their own directories; the run turned one failing
+    // Bootstrap into 23 repairs. Now the tail places nothing.
+    let repo = two_sdds();
+    let bootstrap = "error: The lockfile at `uv.lock` needs to be updated";
+    let r = place_in(&repo, "y", &["x", "y"], &[command(0, bootstrap)], &[]);
+    assert!(r.placed.is_empty(), "{r:?}");
+    assert_eq!(r.unplaced, [0]);
+    // named in full, it places on its one owner
+    let full = "error: x/uv.lock is out of date";
+    assert_eq!(
+        place_in(&repo, "y", &["x", "y"], &[command(0, full)], &[]),
+        one(&[u("x", "U-001")], 0)
     );
 }

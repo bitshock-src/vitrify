@@ -116,6 +116,44 @@ pub fn owns(root: &Path, slug: &str, unit: &str) -> Result<Vec<String>, String> 
     Ok(list(&front_matter(&text), "owns"))
 }
 
+/// The units of the SDD `slug`, as `U-###` ids sorted, from its `units/`.
+pub fn units(root: &Path, slug: &str) -> Vec<String> {
+    let Some(dir) = sdd_dir(root, slug) else {
+        return Vec::new();
+    };
+    let mut ids: Vec<String> = std::fs::read_dir(dir.join("units"))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.starts_with("U-") && n.ends_with(".md"))
+                .filter_map(|n| n.get(..5).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// The SDD `slug` and the SDDs it depends on, transitively, upstream
+/// first: a repair's scope.
+pub fn scope(root: &Path, slug: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut todo = vec![slug.to_string()];
+    while let Some(s) = todo.pop() {
+        if out.contains(&s) {
+            continue;
+        }
+        let text = sdd_dir(root, &s)
+            .and_then(|d| std::fs::read_to_string(d.join("sdd.md")).ok())
+            .unwrap_or_default();
+        todo.extend(list(&front_matter(&text), "depends_on"));
+        out.insert(0, s);
+    }
+    out
+}
+
 /// Whether `path` matches `glob`: `*` matches within one path segment,
 /// `**` any number of whole segments, and a glob ending in `/` everything
 /// under that directory.

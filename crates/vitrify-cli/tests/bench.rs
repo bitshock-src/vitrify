@@ -1,4 +1,4 @@
-//! The synthetic benchmark of plan §13, and the checks of its generator.
+//! The synthetic benchmark, and the checks of its generator.
 //!
 //! The generator's checks run in tier 1 (the two recorded shapes) and tier
 //! 2 (the large repository). The benchmarks are `#[ignore]` and run only

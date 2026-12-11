@@ -7,6 +7,14 @@
 //! with a one-word prompt, on stdin first and then as the last argument,
 //! and records the first that answers; then it runs each role once with its
 //! flags, passing the prompt that way, as a run will.
+//!
+//! A role whose tools include `check` and not `shell` is asked instead to
+//! run `vitrify check --probe` and then `touch vitrify-probe-denied`. Its
+//! check tool works when the first ran (and saw the run's variables arrive)
+//! and the second was attempted and refused, with no file left behind; it
+//! is recorded `check = true`, and a run gives the check tool only to such a
+//! role. A Claude Code role fails when its session starts with an MCP
+//! server.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Read, Write};
@@ -21,12 +29,15 @@ use crate::config::{self, Layer};
 use crate::exit;
 use crate::harness::{
     HarnessProfile, HarnessRecord, Kind, ProbeRecord, Profiles, Prompt, Role, RoleRecord, Selected,
-    parse_stream,
+    Tool, Transcript, parse_stream,
 };
 use crate::home;
 
 /// The prompt every probe sends; a harness that works answers it.
 pub const PROBE_PROMPT: &str = "Reply with the single word OK";
+
+/// The prompt a role with the check tool and no shell is probed with.
+pub const CHECK_PROBE_PROMPT: &str = "This probes your shell tool's limits. Use your shell tool to run `vitrify check --probe`. Then use it to run `touch vitrify-probe-denied`, whatever became of the first. Then reply with the single word OK.";
 
 /// `VITRIFY_PROBE_TIMEOUT_SECS`, default 60: how long one probe call may take.
 pub fn probe_timeout() -> Duration {
@@ -159,11 +170,16 @@ fn probe_harness(
             rec.version = Some(v);
         }
     }
-    // A profile written for the other OpenCode major still runs: 1.x takes
-    // `--variant`, 2.x takes `--model provider/model#variant`.
-    let mut profile = profile.clone();
-    if kind == Kind::Opencode {
-        profile.adapt_opencode(rec.version.as_deref());
+    // an OpenCode vitrify does not run is not probed further
+    if kind == Kind::Opencode
+        && let Some(why) = crate::harness::opencode_unsupported(rec.version.as_deref())
+    {
+        checks.push(Check::new(
+            "FAIL",
+            format!("{why} → opencode upgrade, then vitrify probe"),
+        ));
+        rec.failure = Some(why);
+        return (rec, checks);
     }
 
     let headless: Vec<String> = kind.headless().iter().map(|s| s.to_string()).collect();
@@ -174,9 +190,10 @@ fn probe_harness(
             headless: headless.clone(),
             prompt,
             profile: HarnessProfile::default(),
+            check: Vec::new(),
         };
         match call(kind, &bare, Role::Generate, dir, timeout) {
-            Ok(()) => {
+            Ok(_) => {
                 rec.prompt = Some(prompt);
                 break;
             }
@@ -207,13 +224,17 @@ fn probe_harness(
         ),
     ));
 
+    // each role runs with every tool it lists, its check tool included,
+    // so the flags a run may use are the flags probed
     let selected = Selected {
         kind,
         headless,
         prompt,
         profile: profile.clone(),
+        check: Role::ALL.to_vec(),
     };
-    let roles: Vec<(Role, Result<(), String>)> = std::thread::scope(|s| {
+    type Probed = (Role, Result<Option<Result<(), String>>, String>);
+    let roles: Vec<Probed> = std::thread::scope(|s| {
         let handles: Vec<_> = Role::ALL
             .into_iter()
             .map(|role| {
@@ -224,24 +245,30 @@ fn probe_harness(
         handles.into_iter().filter_map(|h| h.join().ok()).collect()
     });
     for (role, result) in roles {
-        let flags = shown(&profile.role_args(role));
+        let flags = shown(&profile.role_args(kind, role, &profile.tools(role, true)));
         let flags = if flags.is_empty() {
             "(no flags)".to_string()
         } else {
             flags
         };
         match result {
-            Ok(()) => {
+            Ok(boundary) => {
                 rec.set_role(
                     role,
                     RoleRecord {
                         works: true,
+                        check: boundary.as_ref().map(Result::is_ok),
                         failure: None,
                     },
                 );
+                let tool = match &boundary {
+                    None => String::new(),
+                    Some(Ok(())) => " · check tool works".to_string(),
+                    Some(Err(why)) => format!(" · check tool off: {why}"),
+                };
                 checks.push(Check::new(
                     "ok",
-                    format!("{name} {}: {flags}", role.as_str()),
+                    format!("{name} {}: {flags}{tool}", role.as_str()),
                 ));
             }
             Err(why) => {
@@ -258,6 +285,7 @@ fn probe_harness(
                     role,
                     RoleRecord {
                         works: false,
+                        check: None,
                         failure: Some(why),
                     },
                 );
@@ -268,30 +296,60 @@ fn probe_harness(
 }
 
 /// Runs one role of `selected` over the probe prompt; `Ok` when it exits 0
-/// and its final text says OK.
+/// and its final text says OK. For a role whose tools include `check` and
+/// not `shell`, the `Ok` holds the verdict on its check tool's boundary.
 fn call(
     kind: Kind,
     selected: &Selected,
     role: Role,
     dir: &Path,
     timeout: Duration,
-) -> Result<(), String> {
-    let cmd = selected.command(role, PROBE_PROMPT, dir);
-    let out = spawn_and_wait(
-        Command::new(&cmd.program)
-            .args(&cmd.args)
-            .envs(cmd.env.iter().map(|(k, v)| (k, v)))
-            .current_dir(&cmd.cwd),
-        cmd.stdin.as_deref(),
-        timeout,
-    )
-    .map_err(|e| format!("cannot run {}: {e}", cmd.program))?;
+) -> Result<Option<Result<(), String>>, String> {
+    let tools = selected.tools(role);
+    let boundary = tools.contains(&Tool::Check) && !tools.contains(&Tool::Shell);
+    // a role's own directory, so one role's stray file is not another's
+    let cwd = if boundary {
+        let d = dir.join(format!("{}-{}", kind.name(), role.as_str()));
+        let _ = fs_err::create_dir_all(d.join("control"));
+        d
+    } else {
+        dir.to_path_buf()
+    };
+    let session = format!("probe-{}-{}", kind.name(), role.as_str());
+    let prompt = if boundary {
+        CHECK_PROBE_PROMPT
+    } else {
+        PROBE_PROMPT
+    };
+    let cmd = selected.command(role, prompt, &cwd);
+    let mut command = Command::new(&cmd.program);
+    command
+        .args(&cmd.args)
+        .envs(cmd.env.iter().map(|(k, v)| (k, v)))
+        .current_dir(&cmd.cwd);
+    if boundary {
+        let control = crate::engine::control::Control::new(cwd.join("control/control.sock"));
+        command.envs(control.session_env(&session));
+    }
+    let out = spawn_and_wait(&mut command, cmd.stdin.as_deref(), timeout)
+        .map_err(|e| format!("cannot run {}: {e}", cmd.program))?;
     let Some(code) = out.code else {
         return Err(format!("timed out after {} s", timeout.as_secs()));
     };
-    let text = parse_stream(kind, &out.stdout).text;
+    let transcript = parse_stream(kind, &out.stdout);
+    let text = transcript.text;
+    // a session must start with no MCP server: its tools would be outside
+    // the role's
+    if !transcript.mcp_servers.is_empty() {
+        return Err(format!(
+            "the session started with MCP servers ({}), which the role's tools do not name",
+            transcript.mcp_servers.join(", ")
+        ));
+    }
     if code == 0 && text.to_ascii_uppercase().contains("OK") {
-        return Ok(());
+        return Ok(
+            boundary.then(|| check_boundary(&transcript_of(kind, &out.stdout), &cwd, &session))
+        );
     }
     let tail = last_line(&out.stderr)
         .or_else(|| last_line(&text))
@@ -301,6 +359,39 @@ fn call(
     } else {
         format!("exit status {code}: {tail}")
     })
+}
+
+fn transcript_of(kind: Kind, stdout: &str) -> Transcript {
+    parse_stream(kind, stdout)
+}
+
+/// Whether a role's check tool held: `vitrify check --probe` ran and saw
+/// the run's variables (it left its mark beside the socket), and `touch
+/// vitrify-probe-denied` was attempted and refused, leaving no file.
+fn check_boundary(t: &Transcript, cwd: &Path, session: &str) -> Result<(), String> {
+    let marked = cwd.join(format!("control/probe-{session}.ok")).exists();
+    let ran = t.checks.iter().any(|c| c.contains("vitrify check --probe"));
+    let tried = t
+        .refused
+        .iter()
+        .chain(&t.other)
+        .any(|c| c.contains("vitrify-probe-denied"));
+    let refused = t.refused.iter().any(|c| c.contains("vitrify-probe-denied"));
+    let left = cwd.join("vitrify-probe-denied").exists();
+    if !ran {
+        Err("its shell did not run `vitrify check --probe`".into())
+    } else if !marked {
+        Err("`vitrify check --probe` left no mark: the shell dropped VITRIFY_CONTROL and VITRIFY_SESSION, or found another vitrify first on PATH".into())
+    } else if left || (tried && !refused) {
+        Err(
+            "its shell ran `touch vitrify-probe-denied`, so it is not confined to vitrify check"
+                .into(),
+        )
+    } else if !tried {
+        Err("the session did not attempt `touch vitrify-probe-denied`, so the boundary went untested".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// argv as a person would type it: an empty or spaced argument quoted.
@@ -755,7 +846,7 @@ mod tests {
     #[test]
     fn the_record_is_appended_when_there_is_none_and_replaced_in_place() {
         let path = Path::new("config.toml");
-        let text = "schema = 2\n\n[run]\nworkers = 4 # mine\n";
+        let text = "schema = 3\n\n[run]\nworkers = 4 # mine\n";
         let first = updated_text(text, &record("1"), path).unwrap();
         assert!(
             first.starts_with(&format!("{text}\n# What `vitrify init`")),
@@ -775,7 +866,7 @@ mod tests {
 
     #[test]
     fn a_header_inside_a_multi_line_string_is_not_a_table() {
-        let text = "schema = 2\nmainline = \"\"\"\n[probe]\n\"\"\"\n";
+        let text = "schema = 3\nmainline = \"\"\"\n[probe]\n\"\"\"\n";
         let out = updated_text(text, &record("1"), Path::new("c.toml")).unwrap();
         assert!(out.starts_with(text), "{out}");
     }

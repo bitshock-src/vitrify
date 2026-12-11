@@ -1,6 +1,6 @@
 //! `vitrify probe`: it prints each change to the record and asks first; a
-//! closed stdin or a "no" changes nothing, and `-y` applies (scenario 21).
-//! A role whose flags the harness rejects fails it (scenario 22).
+//! closed stdin or a "no" changes nothing, and `-y` applies. A role whose
+//! flags the harness rejects fails it.
 
 mod setup_kit;
 
@@ -120,18 +120,21 @@ fn probe_json_prints_the_record_and_the_changes() {
 
 #[test]
 fn a_role_whose_flags_the_harness_rejects_fails_probe() {
-    // scenario 22: the harness rejects a flag after an upgrade
+    // the harness rejects a flag after an upgrade
     let mut m = Machine::new(&["claude"]);
     m.set_up();
-    m.with_env("STUB_REJECT", "--tools");
+    m.with_env("STUB_REJECT", "--effort=medium");
     let out = m.run_with_stdin(&["probe", "-y"], None);
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("FAIL: claude generate:"), "{text}");
-    assert!(text.contains("error: unknown option '--tools'"), "{text}");
+    assert!(
+        text.contains("error: option '--effort <value>' argument 'medium' is invalid."),
+        "{text}"
+    );
     assert!(
         text.contains("ok: claude repair:"),
-        "repair passes no --tools: {text}"
+        "repair passes another effort: {text}"
     );
     assert!(
         text.contains("change: probe.claude.generate.works: true → false"),
@@ -142,25 +145,50 @@ fn a_role_whose_flags_the_harness_rejects_fails_probe() {
 }
 
 #[test]
-fn a_legacy_opencode_profile_adapts_to_opencode_2() {
+fn an_opencode_older_than_the_floor_fails_and_is_not_probed_further() {
+    let mut m = Machine::new(&["opencode"]);
+    m.set_up();
+    m.with_env("STUB_VERSION_OPENCODE", "2.4.2");
+    let out = m.run_with_stdin(&["probe", "-y"], None);
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains(
+            "FAIL: opencode 2.4.2 is older than 2.4.3, the oldest OpenCode vitrify runs → opencode upgrade, then vitrify probe\n"
+        ),
+        "{text}"
+    );
+    // no session ran on it
+    assert!(!text.contains("ok: opencode"), "{text}");
+    assert!(!text.contains("opencode generate:"), "{text}");
+    let record = &m.config()["probe"]["opencode"];
+    assert_eq!(
+        record["failure"].as_str(),
+        Some("opencode 2.4.2 is older than 2.4.3, the oldest OpenCode vitrify runs")
+    );
+    assert!(record.get("headless").is_none());
+}
+
+#[test]
+fn an_opencode_profile_that_spells_variant_is_refused() {
     let m = Machine::new(&["opencode"]);
     m.set_up();
-    // a home file written by an older vitrify: OpenCode 1.x's --variant
     let edited = m.config_text().replace(
         "effort_flag = [\"--model\", \"{model}#{effort}\"]",
         "effort_flag = [\"--variant\", \"{effort}\"]",
     );
     assert_ne!(edited, m.config_text());
-    std::fs::write(m.config_path(), edited).unwrap();
-
+    std::fs::write(m.config_path(), &edited).unwrap();
     let out = m.run_with_stdin(&["probe", "-y"], None);
-    assert_eq!(out.status.code(), Some(0), "{}", stdout(&out));
-    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(3));
+    let err = stderr(&out);
     assert!(
-        text.contains("ok: opencode generate: --model opencode/deepseek-v4.1-flash-free#low"),
-        "{text}"
+        err.contains(
+            "`harness.opencode.effort_flag` spells `--variant`, a flag OpenCode does not have"
+        ),
+        "{err}"
     );
-    assert!(!text.contains("--variant"), "{text}");
+    assert_eq!(m.config_text(), edited);
 }
 
 #[test]
@@ -172,4 +200,35 @@ fn probe_refuses_on_a_machine_init_has_not_set_up() {
         .code(3)
         .stderr(predicate::str::ends_with("→ vitrify init\n"));
     assert!(!m.config_path().exists());
+}
+
+#[test]
+fn a_check_tool_whose_shell_runs_anything_is_recorded_off() {
+    // a CLI that ignores --permission-mode lets the refused call run: the
+    // boundary does not hold, so runs give the role no check tool
+    let mut m = Machine::new(&["claude"]);
+    m.with_env("STUB_IGNORE", "--permission-mode");
+    let out = m.vitrify().arg("init").output().unwrap();
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(
+        text.contains("· check tool off: its shell ran `touch vitrify-probe-denied`, so it is not confined to vitrify check"),
+        "{text}"
+    );
+    let generate = &m.config()["probe"]["claude"]["generate"];
+    assert_eq!(generate["works"].as_bool(), Some(true));
+    assert_eq!(generate["check"].as_bool(), Some(false));
+    // the run then gives generate no check tool: no Bash at all
+    let cfg = vitrify_cli::config::load(&m.home, None, &[]).unwrap();
+    let selected = vitrify_cli::harness::select(&cfg.settings, &cfg.probe, &cfg.profiles).unwrap();
+    let cmd = selected.command(
+        vitrify_cli::harness::Role::Generate,
+        "p",
+        std::path::Path::new("/tmp"),
+    );
+    assert!(
+        !cmd.args.iter().any(|a| a.contains("Bash")),
+        "{:?}",
+        cmd.args
+    );
 }

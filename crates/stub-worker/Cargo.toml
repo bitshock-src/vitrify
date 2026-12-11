@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "A deterministic stand-in for vitrify's harness CLIs, sessions and judge, for tests"
+description = "A deterministic stand-in for vitrify's harness CLIs and sessions, for tests"
 
 [[bin]]
 name = "stub-worker"

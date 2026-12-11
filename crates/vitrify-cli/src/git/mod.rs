@@ -601,6 +601,37 @@ impl Repo {
         }
     }
 
+    /// Points `name` at `new`, whatever it held: for refs only one writer
+    /// moves, such as kept work (`refs/vitrify/partial/…`).
+    pub fn set_ref(&self, name: &str, new: &str) -> Result<()> {
+        check_rev(name)?;
+        check_rev(new)?;
+        self.call(["update-ref", name, new]).ok()?;
+        Ok(())
+    }
+
+    /// Every ref under `prefix` (`refs/vitrify/partial/calc/`), with the
+    /// object it points at, sorted by name.
+    pub fn refs_under(&self, prefix: &str) -> Result<Vec<(String, Oid)>> {
+        check_rev(prefix)?;
+        let out = self
+            .call(["for-each-ref", "--format=%(refname) %(objectname)", prefix])
+            .text()?;
+        Ok(out
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .map(|(n, o)| (n.to_string(), o.to_string()))
+            .collect())
+    }
+
+    /// The raw message of a commit: everything after its header.
+    pub fn commit_message(&self, commit: &str) -> Result<String> {
+        check_rev(commit)?;
+        let raw = self.call(["cat-file", "commit", commit]).ok()?;
+        let text = lossy(&raw);
+        Ok(text.split_once("\n\n").map_or("", |(_, m)| m).to_string())
+    }
+
     /// Runs one `update-ref`; a refusal is [`RefUpdate::Moved`] when the
     /// ref does not hold what the caller expected (`expected` of `None`:
     /// absent), and an error otherwise.

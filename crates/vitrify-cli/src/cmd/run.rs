@@ -20,31 +20,35 @@ use vitrify_core::spec::{self, SddStatus};
 use crate::cli::RunArgs;
 use crate::cmd::open_repo;
 use crate::cmd::plan::{require_readable, wanted};
+use crate::engine::control::Control;
+use crate::engine::durations::{Durations, Last};
 use crate::engine::events::{Event, now_utc};
 use crate::engine::exec::{RealExec, RunCtx};
+use crate::engine::handoff::Bundle;
 use crate::engine::job::{
     Guarded, Msg, Records, RunPlan, SchedCfg, SddPlan, TreeFacts, UnitPlan, UnitRef,
 };
 use crate::engine::lock::RunLock;
+use crate::engine::notes::{Note, NotesLog};
 use crate::engine::pool::{self, CommandPool, SessionPool, TestCheckouts};
 use crate::engine::record::{Recorder, RunInfo};
-use crate::engine::report::{Figures, Outcome, Report, SddLine, Verdict};
+use crate::engine::report::{Figures, Outcome, Report, RoleLine, SddLine, Verdict, WorkRef};
 use crate::engine::sched::{self, RunEnd, Sched};
 use crate::engine::snapshot::{Phase, RunState, SddStatus as SddRow, Snapshot};
 use crate::engine::{land, publish, runs, signals};
 use crate::exit;
 use crate::{config, git, harness, specs};
 
-pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
-    // (1) signals first, so an interrupt during the start is not lost
+pub fn run(args: &RunArgs) -> anyhow::Result<u8> {
+    // signals first, so an interrupt during the start is not lost
     signals::install();
     // publishing merges with `merge-tree --write-tree`, which needs git 2.38
     git::version()?.require()?;
-    // (2) the lock
+    // the lock
     let repo = open_repo()?;
     let root = repo.toplevel().to_path_buf();
     let _lock = RunLock::acquire(&root)?;
-    // (3) settings, then mainline
+    // settings, then mainline
     let config = config::current()?;
     let settings = &config.settings;
     let mainline = mainline(&repo, &settings.mainline)?;
@@ -56,7 +60,7 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
                 "commit the specs on it, or set `mainline` to the branch that has them",
             )
         })?;
-    // (5) the specs at the mainline head; (4) nothing uncommitted under them
+    // the specs at the mainline head, and nothing uncommitted under them
     let (model, mut loader) = specs::at_commit(&repo, &head)?;
     // a primary checkout an earlier run left behind catches up first: until
     // it does, its files lag mainline and read as uncommitted edits
@@ -76,15 +80,15 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
             "vitrify brief author, then vitrify new sdd <slug>",
         ));
     }
-    // (6) lint: a cycle refuses the run; any other error blocks its SDD
+    // lint: a cycle refuses the run; any other error blocks its SDD
     let graph = Graph::from_repo(&model);
     let budget = usize::try_from(settings.lint.readset_budget_bytes).unwrap_or(usize::MAX);
     let blocked = lint_blocked(&model, &graph, budget)?;
-    // (7) the harness
+    // the harness
     let harness = harness::select(settings, &config.probe, &config.profiles)?;
-    // (8) a dead earlier run's survivors
+    // a dead earlier run's survivors
     warn_dead_run(&root);
-    // (9) the work branch's carry-over, the plan, and how to publish
+    // the work branch's carry-over, the plan, and how to publish
     let prev = land::previous_work(&repo)?;
     let regions = GlobalRegions::load(&model, &mut loader).map_err(|e| anyhow::anyhow!(e.0))?;
     let core_plan = plan::plan(&model, &graph, &regions);
@@ -92,6 +96,13 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
         Some(prev) => wanted(&core_plan, land::supplied(&model, &head, prev, &repo)?),
         None => Vec::new(),
     };
+    let hand_fixed: Vec<UnitRef> = supplied
+        .iter()
+        .filter(|u| prev.as_ref().is_some_and(|p| p.hand_fixed.contains(*u)))
+        .cloned()
+        .collect();
+    let mode = if args.handoff { "handoff" } else { "repair" };
+    let roles = role_lines(&harness);
     let (push, remote) = push_mode(&repo, &mainline);
     let report = PlanReport::build(
         &model,
@@ -122,31 +133,36 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
             mainline: mainline.clone(),
             remote: remote.clone(),
             harness: harness.kind.name().to_string(),
+            mode: mode.to_string(),
+            roles: roles.clone(),
             workers: settings.run.workers as u32,
             jobs: settings.run.jobs as u32,
             sdds: start_phases(&core_plan, &model, &blocked),
         },
     )?;
-    // (10) the header and the plan; nothing to do is complete at once
+    // the header and the plan; nothing to do is complete at once
+    let shown: Vec<String> = roles.iter().map(RoleLine::full).collect();
     say(&format!(
-        "{} · mainline {mainline}{} · harness {} · {} workers · {} jobs\nWatch: vitrify status --follow\n{}",
+        "{} · mainline {mainline}{} · harness {} · mode {mode} · {} workers · {} jobs\nRoles: {}\nWatch: vitrify status --follow\n{}",
         recorder.job(),
         remote.as_ref().map(|_| " on origin").unwrap_or(""),
         harness.kind.name(),
         settings.run.workers,
         settings.run.jobs,
+        shown.join(" · "),
         report.render().trim_end(),
     ));
     let job = recorder.job().to_string();
     let mut run_plan = run_plan(&job, &core_plan, &model, &graph, &blocked, &supplied);
+    run_plan.hand_fixed = hand_fixed;
     if report.is_complete() && blocked.is_empty() && supplied.is_empty() {
-        let mut end = nothing_to_do(&run_plan);
+        let mut end = nothing_to_do(&run_plan, mode, &roles);
         end.notes.extend(behind);
         recorder.finish(RunState::Complete, Some(end))?;
         say("Complete.");
         return Ok(exit::OK);
     }
-    // (11) the run's context and the work branch
+    // the run's context and the work branch
     let primary = repo.primary_checkout()?.unwrap_or_else(|| root.clone());
     let dir = pool::worktree_dir(&settings.run.worktree_dir, &config.home, &primary);
     let recorded = model
@@ -154,10 +170,15 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
         .iter()
         .filter_map(|s| s.state.clone().map(|st| (s.slug.clone(), st)))
         .collect();
+    let run_dir = recorder.dir().path().to_path_buf();
+    let scratch = std::env::temp_dir().join(format!("vitrify-{}", std::process::id()));
     let ctx = Arc::new(RunCtx {
+        control: Arc::new(Control::new(scratch.join("control.sock"))),
+        durations: Arc::new(Mutex::new(Durations::load(&root))),
+        notes: Arc::new(NotesLog::new(&run_dir)),
         repo,
         job: job.clone(),
-        run_dir: recorder.dir().path().to_path_buf(),
+        run_dir,
         settings: settings.clone(),
         harness,
         mainline,
@@ -180,9 +201,9 @@ pub fn run(_args: &RunArgs) -> anyhow::Result<u8> {
         // each session makes its own slot's worktree when this could not
         warn(&format!("cannot make the session pool: {err:#}"));
     }
-    // (12) the scheduler, with the signal watcher feeding it
-    let end = schedule(&ctx, &mut recorder, run_plan, settings);
-    // (13) the end: the primary checkout, the records, the exit status
+    // the scheduler, with the signal watcher feeding it
+    let end = schedule(&ctx, &mut recorder, run_plan, settings, args.handoff);
+    // the end: the primary checkout, the records, the exit status
     finish(&ctx, recorder, end)
 }
 
@@ -389,13 +410,38 @@ fn run_plan(
         sdds,
         facts: TreeFacts::default(),
         carried: supplied.to_vec(),
+        hand_fixed: Vec::new(),
     }
 }
 
+/// Each role's model, effort, brief and tools, as this run uses them.
+fn role_lines(harness: &harness::Selected) -> Vec<RoleLine> {
+    harness::Role::ALL
+        .into_iter()
+        .map(|role| {
+            let p = harness.profile.role(role);
+            RoleLine {
+                role: role.as_str().to_string(),
+                model: p.model.clone(),
+                effort: p.effort.clone(),
+                brief: harness.brief(role).as_str().to_string(),
+                tools: harness
+                    .tools(role)
+                    .iter()
+                    .map(|t| t.as_str().to_string())
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
 /// The report of a run with nothing to do: every SDD clean.
-fn nothing_to_do(plan: &RunPlan) -> Report {
+fn nothing_to_do(plan: &RunPlan, mode: &str, roles: &[RoleLine]) -> Report {
     Report {
         verdict: Verdict::Complete,
+        mode: mode.to_string(),
+        work: None,
+        roles: roles.to_vec(),
         sdds: plan
             .sdds
             .iter()
@@ -440,11 +486,11 @@ fn catch_up(repo: &git::Repo, mainline: &str, head: &str, model: &spec::Repo) ->
     }
 }
 
-fn sched_cfg(settings: &config::Settings) -> SchedCfg {
+fn sched_cfg(settings: &config::Settings, handoff: bool) -> SchedCfg {
     SchedCfg {
         workers: settings.run.workers,
-        repair_attempts: settings.run.repair_attempts,
         repair_cycles: settings.run.repair_cycles,
+        handoff,
     }
 }
 
@@ -454,18 +500,28 @@ fn schedule(
     recorder: &mut Recorder,
     plan: RunPlan,
     settings: &config::Settings,
+    handoff: bool,
 ) -> RunEnd {
     let (tx, rx) = mpsc::channel();
     let _watcher = signals::Watcher::start(tx.clone(), Msg::Signal);
+    // sessions reach the run's checks and notes through its socket; without
+    // it they have no check tool, and say so in their reports
+    if let Err(err) = Control::serve(&ctx.control, Arc::new(ctx.control_shared(tx.clone()))) {
+        warn(&format!("cannot open the run's control socket: {err}"));
+    }
     let records = RunRecords {
         recorder,
         root: ctx.repo.toplevel().to_path_buf(),
         print: std::io::stdout().is_terminal(),
         error: None,
+        durations: Arc::clone(&ctx.durations),
+        notes: Arc::clone(&ctx.notes),
+        job: ctx.job.clone(),
+        ctx: Arc::clone(ctx),
     };
     let sched = Sched::new(
         plan,
-        sched_cfg(settings),
+        sched_cfg(settings, handoff),
         RealExec(Arc::clone(ctx)),
         records,
         tx,
@@ -486,6 +542,16 @@ fn finish(ctx: &Arc<RunCtx>, recorder: Recorder, mut end: RunEnd) -> anyhow::Res
         Ok(None) => {}
         Err(err) => warn(&format!("{err:#}")),
     }
+    // the work branch a run that did not complete leaves, for its next run
+    // and for `vitrify edit`, `land` and `repair`
+    if let Ok(Some(head)) = ctx
+        .repo
+        .rev_parse(&format!("{}^{{commit}}", land::WORK_REF))
+    {
+        let base = land::base_of(&ctx.repo, &head).unwrap_or_default();
+        end.report.work = Some(WorkRef { head, base });
+    }
+    end.report.roles = role_lines(&ctx.harness);
     let _ = fs_err::remove_dir_all(ctx.scratch());
     let rendered = end.report.render();
     let exit = recorder.finish(end.state, Some(end.report))?;
@@ -511,6 +577,12 @@ struct RunRecords<'a> {
     print: bool,
     /// The first record that could not be written; reported once.
     error: Option<String>,
+    /// `.vitrify/durations.json`, updated after each test step.
+    durations: Arc<Mutex<Durations>>,
+    /// The notes logs, fed by each session's report.
+    notes: Arc<NotesLog>,
+    job: String,
+    ctx: Arc<RunCtx>,
 }
 
 impl RunRecords<'_> {
@@ -528,8 +600,94 @@ impl RunRecords<'_> {
     }
 }
 
+impl RunRecords<'_> {
+    /// Keeps a test step's duration, and writes `durations.json`.
+    fn duration(&mut self, sdd: &str, step: &str, command: &str, exit: i32, millis: u64) {
+        let mut d = self.durations.lock().unwrap_or_else(|e| e.into_inner());
+        d.record(
+            sdd,
+            step,
+            command,
+            Last {
+                millis,
+                exit,
+                at: now_utc(),
+                job: self.job.clone(),
+            },
+        );
+        let saved = d.save(&self.root);
+        drop(d);
+        if let Err(err) = saved {
+            self.failed(err);
+        }
+    }
+
+    /// Appends what a session reported to its SDD's notes log.
+    fn reported(
+        &mut self,
+        sdd: &str,
+        by: &str,
+        notes: &str,
+        decisions: &[String],
+        problems: &[String],
+    ) {
+        let ts = now_utc();
+        let entries = std::iter::once(("note", notes.to_string()))
+            .filter(|(_, t)| !t.trim().is_empty())
+            .chain(decisions.iter().map(|d| ("decision", d.clone())))
+            .chain(problems.iter().map(|p| ("problem", p.clone())));
+        for (kind, text) in entries {
+            let note = Note {
+                ts: ts.clone(),
+                sdd: sdd.to_string(),
+                by: by.to_string(),
+                kind: kind.to_string(),
+                text,
+            };
+            if let Err(err) = self.notes.append(&note) {
+                self.failed(err);
+                return;
+            }
+        }
+    }
+}
+
 impl Records for RunRecords<'_> {
     fn event(&mut self, mut event: Event) {
+        match &event {
+            Event::Step {
+                sdd,
+                step,
+                command,
+                exit,
+                millis,
+                ..
+            } => {
+                let (sdd, step, command, exit, millis) =
+                    (sdd.clone(), step.clone(), command.clone(), *exit, *millis);
+                self.duration(&sdd, &step, &command, exit, millis);
+            }
+            Event::SessionEnded {
+                sdd,
+                unit,
+                notes,
+                decisions,
+                problems,
+                ..
+            } => {
+                // a repair of a whole SDD names no unit: it is the SDD's
+                let by = if unit.is_empty() {
+                    sdd.clone()
+                } else {
+                    format!("{sdd}:{unit}")
+                };
+                let sdd = sdd.clone();
+                let (notes, decisions, problems) =
+                    (notes.clone(), decisions.clone(), problems.clone());
+                self.reported(&sdd, &by, &notes, &decisions, &problems);
+            }
+            _ => {}
+        }
         if let Event::Step { log: Some(log), .. } = &mut event {
             *log = self.relative(log);
         }
@@ -538,6 +696,14 @@ impl Records for RunRecords<'_> {
             say(&format!("{} {}", &time[11..19], event.summary()));
         }
         if let Err(err) = self.recorder.emit(event) {
+            self.failed(err);
+        }
+    }
+
+    fn handoff(&mut self, mut bundle: Bundle) {
+        let ctx = Arc::clone(&self.ctx);
+        complete_bundle(&ctx, &mut bundle, &self.root);
+        if let Err(err) = bundle.write(&ctx.run_dir) {
             self.failed(err);
         }
     }
@@ -554,6 +720,46 @@ impl Records for RunRecords<'_> {
             self.failed(err);
         }
     }
+}
+
+/// Adds to a bundle what needs the repository: the test checkout and the
+/// command reproducing each step there, each landing's diff (8 KiB each,
+/// 32 KiB in all), the kept work standing, and the notes log.
+pub fn complete_bundle(ctx: &RunCtx, bundle: &mut Bundle, root: &Path) {
+    let checkout = ctx.tests.path(&bundle.sdd);
+    bundle.checkout = checkout.display().to_string();
+    for step in &mut bundle.steps {
+        step.reproduce = format!("cd {} && {}", checkout.display(), step.command);
+        if let Ok(rel) = Path::new(&step.log).strip_prefix(root) {
+            step.log = rel.display().to_string();
+        }
+    }
+    let mut total = 0;
+    for a in &mut bundle.sessions {
+        if let Some(commit) = &a.landing
+            && total < 32 * 1024
+        {
+            let full = ctx.repo.diff_commit(commit).unwrap_or_default();
+            let room = (8 * 1024usize).min(32 * 1024 - total);
+            a.diff = crate::engine::handoff::bound_diff(&full, room, commit);
+            total += a.diff.len();
+        }
+    }
+    let scope: Vec<String> = bundle
+        .scope
+        .iter()
+        .filter_map(|u| u.unit.split_once(':').map(|(s, _)| s.to_string()))
+        .chain([bundle.sdd.clone()])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for slug in &scope {
+        let prefix = format!("{}/{slug}/", crate::engine::partial::PREFIX);
+        for (name, _) in ctx.repo.refs_under(&prefix).unwrap_or_default() {
+            bundle.kept.push(name);
+        }
+    }
+    bundle.notes = ctx.notes.for_prompt(&scope);
 }
 
 /// One line to stdout; a closed pipe is the reader's choice.

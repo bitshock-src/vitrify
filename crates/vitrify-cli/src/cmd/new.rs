@@ -216,9 +216,10 @@ fn bundle_of<'a>(model: &'a spec::Repo, want: Option<&str>) -> anyhow::Result<&'
                 spec::SCHEMA_VERSION
             ),
             format!(
-                "set schema_version: {} in {}",
+                "rewrite {} in schema {} and set `schema_version: {}` (`vitrify schema sdd`)",
+                sdd.file.path,
                 spec::SCHEMA_VERSION,
-                sdd.file.path
+                spec::SCHEMA_VERSION
             ),
         ));
     }

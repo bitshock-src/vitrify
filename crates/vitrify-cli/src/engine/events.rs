@@ -1,6 +1,9 @@
 //! `events.jsonl`: one JSON object per line, appended as the run goes and
 //! flushed per event, so `vitrify status --follow` and a post-mortem read the
 //! run as it happened. Also the UTC clock the records use.
+//!
+//! The log's format is [`FORMAT`], on its `run-started` event; a log of
+//! 0.10.0 has none and counts as format 1, which this vitrify does not read.
 
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -29,26 +32,30 @@ impl Role {
     }
 }
 
-/// How a failure was placed on units.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Placed {
-    /// By the paths the failing step's output names, or the rows that list it.
-    Path,
-    /// By one `judge` call.
-    Judge,
-}
-
 fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// The format of `events.jsonl` and `run.json` this vitrify writes and
+/// reads.
+pub const FORMAT: u32 = 2;
+
+/// A record without a format is 0.10.0's: format 1.
+fn format_1() -> u32 {
+    1
+}
+
 /// One thing that happened in a run. Units are written `U-004`, SDDs by slug.
+/// An event is written once, so `session-ended`'s size costs nothing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
+#[allow(clippy::large_enum_variant)]
 pub enum Event {
     /// The run began: its identity and settings.
     RunStarted {
+        /// [`FORMAT`]; absent in 0.10.0's logs, which count as 1.
+        #[serde(default = "format_1")]
+        format: u32,
         job: String,
         pid: u32,
         /// The commit the run builds.
@@ -57,12 +64,19 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         remote: Option<String>,
         harness: String,
+        /// `repair`, or `handoff` for `vitrify run --handoff`.
+        #[serde(default)]
+        mode: String,
+        /// Each role's model, effort, brief and tools.
+        #[serde(default)]
+        roles: Vec<super::report::RoleLine>,
         workers: u32,
         jobs: u32,
     },
-    /// A session started.
+    /// A session started. `unit` is empty for a repair of a whole SDD.
     Dispatched {
         sdd: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         unit: String,
         role: Role,
         attempt: u32,
@@ -70,21 +84,67 @@ pub enum Event {
     /// A session's work landed on the work branch.
     Landed {
         sdd: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         unit: String,
         role: Role,
         attempt: u32,
         /// Files written to the work branch.
         files: u32,
-        /// Paths the session changed that its unit does not own; they did not land.
+        /// Paths the session changed that it may not land; they did not.
         #[serde(default)]
         dropped: Vec<String>,
+        /// Paths another landing changed since the session's base; they did
+        /// not land either.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        conflicts: Vec<String>,
         /// The shell commands the session ran, from its log's tool calls.
         #[serde(default)]
         commands: Vec<String>,
     },
+    /// A session ended: everything it reported, with any outcome.
+    SessionEnded {
+        sdd: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        unit: String,
+        role: Role,
+        attempt: u32,
+        /// `done`, `blocked`, `failed` or `cancelled`.
+        outcome: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        environment: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        elsewhere: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        decisions: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        problems: Vec<String>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        notes: String,
+        /// The reply's last text before its report line, at most 2 KiB.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        closing: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cost_usd: Option<f64>,
+        millis: u64,
+        /// The calls of `vitrify check` and `vitrify note` that ran.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        checks: Vec<String>,
+        /// Every other shell command that ran.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        commands: Vec<String>,
+        /// The shell commands its harness refused.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refused: Vec<String>,
+        /// The commit its unlanded work was kept in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kept: Option<String>,
+    },
     /// A session ended without a usable report.
     SessionFailed {
         sdd: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         unit: String,
         role: Role,
         attempt: u32,
@@ -94,6 +154,34 @@ pub enum Event {
         /// Whether the unit is dispatched again.
         #[serde(default, skip_serializing_if = "is_false")]
         retry: bool,
+        /// How it was stopped: `silent`, by the stall backstop.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<String>,
+        /// A transient error: seconds until it is dispatched again, which
+        /// counts as no attempt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        retry_after: Option<u64>,
+    },
+    /// A session ran a check through `vitrify check`, or was refused one.
+    Check {
+        sdd: String,
+        /// `calc:U-004`, or `calc` for a repair of a whole SDD.
+        subject: String,
+        /// The label, `check`, or the narrowed command.
+        label: String,
+        command: String,
+        exit: i32,
+        millis: u64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        refused: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        capped: bool,
+    },
+    /// A session kept a note through `vitrify note`.
+    Noted {
+        sdd: String,
+        subject: String,
+        text: String,
     },
     /// A unit or an SDD stopped, with its cause.
     Blocked {
@@ -132,24 +220,14 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "is_false")]
         cancelled: bool,
     },
-    /// A failing step was placed on units.
+    /// A failing step was counted, with the units it points to as leads;
+    /// none when nothing placed it.
     Attributed {
         sdd: String,
         step: String,
         units: Vec<String>,
-        placed: Placed,
         /// More than one unit, or a unit other than the one whose row failed.
         across_units: bool,
-    },
-    /// The judge replied.
-    Judged {
-        sdd: String,
-        #[serde(default)]
-        repair: Vec<String>,
-        #[serde(default)]
-        block: Vec<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        environment: Option<String>,
     },
     /// An SDD reached mainline.
     Published {
@@ -159,6 +237,8 @@ pub enum Event {
         generated: Vec<String>,
         #[serde(default)]
         repaired: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hand_fixed: Vec<String>,
         test_passes: u32,
         /// The primary checkout was left as it was: what is in the way, and
         /// the fix.
@@ -183,11 +263,12 @@ impl Event {
                 base,
                 mainline,
                 harness,
+                mode,
                 workers,
                 jobs,
                 ..
             } => format!(
-                "run-started {job} at {} on {mainline} · harness {harness} · {workers} workers · {jobs} jobs",
+                "run-started {job} at {} on {mainline} · harness {harness} · mode {mode} · {workers} workers · {jobs} jobs",
                 short(base)
             ),
             Event::Dispatched {
@@ -195,7 +276,11 @@ impl Event {
                 unit,
                 role,
                 attempt,
-            } => format!("dispatched {sdd}:{unit} {} {attempt}", role.as_str()),
+            } => format!(
+                "dispatched {} {} {attempt}",
+                subject(sdd, unit),
+                role.as_str()
+            ),
             Event::Landed {
                 sdd,
                 unit,
@@ -203,18 +288,53 @@ impl Event {
                 attempt,
                 files,
                 dropped,
+                conflicts,
                 commands,
             } => {
                 let mut s = format!(
-                    "landed {sdd}:{unit} {} {attempt} · {}",
+                    "landed {} {} {attempt} · {}",
+                    subject(sdd, unit),
                     role.as_str(),
                     count(*files as usize, "file", "files")
                 );
                 if !dropped.is_empty() {
                     s += &format!(" · dropped {}", dropped.join(", "));
                 }
+                if !conflicts.is_empty() {
+                    s += &format!(
+                        " · not landed, changed by another landing: {}",
+                        conflicts.join(", ")
+                    );
+                }
                 if !commands.is_empty() {
                     s += &format!(" · ran {}", count(commands.len(), "command", "commands"));
+                }
+                s
+            }
+            Event::SessionEnded {
+                sdd,
+                unit,
+                role,
+                attempt,
+                outcome,
+                questions,
+                decisions,
+                problems,
+                ..
+            } => {
+                let mut s = format!(
+                    "session-ended {} {} {attempt} {outcome}",
+                    subject(sdd, unit),
+                    role.as_str()
+                );
+                for (n, one, many) in [
+                    (questions.len(), "question", "questions"),
+                    (problems.len(), "problem", "problems"),
+                    (decisions.len(), "decision", "decisions"),
+                ] {
+                    if n > 0 {
+                        s += &format!(" · {}", count(n, one, many));
+                    }
                 }
                 s
             }
@@ -226,12 +346,17 @@ impl Event {
                 cause,
                 log,
                 retry,
+                retry_after,
+                ..
             } => {
                 let mut s = format!(
-                    "session-failed {sdd}:{unit} {} {attempt}: {cause}",
+                    "session-failed {} {} {attempt}: {cause}",
+                    subject(sdd, unit),
                     role.as_str()
                 );
-                if *retry {
+                if let Some(secs) = retry_after {
+                    s += &format!(" · dispatched again in {}", duration(*secs));
+                } else if *retry {
                     s += " · dispatched again";
                 }
                 if let Some(log) = log {
@@ -239,6 +364,25 @@ impl Event {
                 }
                 s
             }
+            Event::Check {
+                subject,
+                label,
+                exit,
+                millis,
+                refused,
+                capped,
+                ..
+            } => {
+                let verdict = if *refused {
+                    "refused".to_string()
+                } else if *capped {
+                    "cut off".to_string()
+                } else {
+                    format!("exit {exit} · {}", duration(millis / 1000))
+                };
+                format!("check {subject} {label}: {verdict}")
+            }
+            Event::Noted { subject, text, .. } => format!("noted {subject}: {text}"),
             Event::Blocked { sdd, unit, cause } => match unit {
                 Some(unit) => format!("blocked {sdd}:{unit}: {cause}"),
                 None => format!("blocked {sdd}: {cause}"),
@@ -286,18 +430,13 @@ impl Event {
                 sdd,
                 step,
                 units,
-                placed,
                 across_units,
             } => format!(
-                "attributed {sdd} {step} to {} by {}{}",
+                "attributed {sdd} {step} to {}{}",
                 if units.is_empty() {
                     "no unit".to_string()
                 } else {
                     units.join(", ")
-                },
-                match placed {
-                    Placed::Path => "path",
-                    Placed::Judge => "the judge",
                 },
                 if *across_units {
                     " · across units"
@@ -305,22 +444,6 @@ impl Event {
                     ""
                 }
             ),
-            Event::Judged {
-                sdd,
-                repair,
-                block,
-                environment,
-            } => {
-                let mut s = format!(
-                    "judged {sdd}: repair {} · block {}",
-                    repair.len(),
-                    block.len()
-                );
-                if let Some(env) = environment {
-                    s += &format!(" · environment: {env}");
-                }
-                s
-            }
             Event::Published {
                 sdd,
                 commit,
@@ -342,6 +465,15 @@ impl Event {
                 format!("run-ended {} · exit {exit}", state.as_str())
             }
         }
+    }
+}
+
+/// `calc:U-004`, or `calc` for a repair of a whole SDD.
+fn subject(sdd: &str, unit: &str) -> String {
+    if unit.is_empty() {
+        sdd.to_string()
+    } else {
+        format!("{sdd}:{unit}")
     }
 }
 

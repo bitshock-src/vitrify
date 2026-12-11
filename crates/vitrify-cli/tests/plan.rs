@@ -1,7 +1,6 @@
 //! `vitrify plan` on the calc fixture: goldens for a fresh repository, after
-//! stamping, after a passing run, and after each kind of edit (scenarios 3,
-//! 5, 19, 27 and 28, their plan halves); the JSON shape; the harness line;
-//! and the refusals.
+//! stamping, after a passing run, and after each kind of edit; the JSON
+//! shape; the harness line; and the refusals.
 
 mod plan_kit;
 
@@ -51,7 +50,7 @@ fn edits_after_a_passing_run_regenerate_and_test_what_they_touch() {
         c.reset(&base);
     };
     case("after a passing run", &|_| {}, true);
-    // scenario 3: only the contract's consumers regenerate
+    // only the contract's consumers regenerate
     case(
         "a contract edited",
         &|c| {
@@ -62,25 +61,25 @@ fn edits_after_a_passing_run_regenerate_and_test_what_they_touch() {
         },
         true,
     );
-    // scenario 27: the units whose rows name the pre-written test
+    // the units whose rows name the pre-written test
     case(
         "a pre-written test edited",
         &|c| c.append("tests/test_cli.py", "\n# one more check\n"),
         true,
     );
-    // scenarios 5 and 28: no session, a test pass with the unit's rows
+    // no session, a test pass with the unit's rows
     case(
         "an owned file edited by hand",
         &|c| c.append("calc/evaluator.py", "\n# tidied by hand\n"),
         true,
     );
-    // scenario 19: the plan shows an edit that is not committed yet
+    // the plan shows an edit that is not committed yet
     case(
         "an uncommitted unit edit",
         &|c| c.append("specs/calc/units/U-001-errors.md", "\nOne more sentence.\n"),
         false,
     );
-    // scenario 4: an edit that changes no behavior, then stamp
+    // an edit that changes no behavior, then stamp
     case(
         "a unit edited and stamped",
         &|c| {
@@ -156,12 +155,12 @@ fn an_sdd_at_another_schema_refuses_naming_it() {
     let c = Calc::new();
     let sdd = c
         .read("specs/calc/sdd.md")
-        .replace("schema_version: 3.0", "schema_version: 2.2");
+        .replace("schema_version: 4.0", "schema_version: 2.2");
     c.write("specs/calc/sdd.md", &sdd);
     let out = c.run(&["plan"]);
     assert_eq!(out.status.code(), Some(3));
     assert!(
-        stderr(&out).contains("error: specs/calc/sdd.md: schema_version `2.2` is not 3.0 →"),
+        stderr(&out).contains("error: specs/calc/sdd.md: schema_version `2.2` is not 4.0 →"),
         "{}",
         stderr(&out)
     );

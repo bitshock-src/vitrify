@@ -6,5 +6,3 @@
   Decided: `print` adds one. Affects U-002.
 
 ## Questions
-
-None.
