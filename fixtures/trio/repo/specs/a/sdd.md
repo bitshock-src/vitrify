@@ -1,7 +1,7 @@
 ---
 sdd: a
 title: a — words and slugs
-schema_version: 3.0
+schema_version: 4.0
 status: Active
 tdd: ../../docs/tdd/trio.md
 scope_roots: [a/, tests/a/]
@@ -13,6 +13,7 @@ commands:
   build: python3 -m compileall -q -f a tests/a
   lint: none
   test: python3 -m unittest discover -s tests/a -t .
+  check: python3 -m py_compile
 ---
 
 # a

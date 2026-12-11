@@ -81,6 +81,36 @@ pub enum Cmd {
         after_long_help = build::STATUS
     )]
     Status(StatusArgs),
+    /// Run repair sessions on the work branch: an SDD's whole failure, or one unit
+    #[command(
+        after_help = "Procedure (read it whole): vitrify brief run",
+        after_long_help = build::REPAIR
+    )]
+    Repair(RepairArgs),
+    /// Make or reset the edit worktree at the work branch's head, and print its path
+    #[command(
+        after_help = "Procedure (read it whole): vitrify brief run",
+        after_long_help = build::EDIT
+    )]
+    Edit(EditArgs),
+    /// Land the edit worktree's changes on the work branch as a hand fix
+    #[command(
+        after_help = "Procedure (read it whole): vitrify brief run",
+        after_long_help = build::LAND
+    )]
+    Land(LandArgs),
+    /// In a session: preview the landing and run the SDD's checks, under the run's caps
+    #[command(
+        after_help = "Procedure (read it whole): vitrify brief generate",
+        after_long_help = build::CHECK
+    )]
+    Check(CheckArgs),
+    /// In a session: leave a note for later sessions, or read the notes
+    #[command(
+        after_help = "Procedure (read it whole): vitrify brief generate",
+        after_long_help = build::NOTE
+    )]
+    Note(NoteArgs),
 }
 
 #[derive(Debug, Args)]
@@ -107,6 +137,15 @@ pub struct BriefArgs {
     /// Print one part of a brief that prints in parts
     #[arg(long, value_name = "N")]
     pub part: Option<u32>,
+    /// The variant of a session brief (generate, repair): lean for frontier models, strict for smaller ones
+    #[arg(long, value_enum, value_name = "VARIANT")]
+    pub variant: Option<Variant>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum Variant {
+    Lean,
+    Strict,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -171,7 +210,11 @@ pub struct StampArgs {
 }
 
 #[derive(Debug, Args)]
-pub struct RunArgs {}
+pub struct RunArgs {
+    /// Hand each failing SDD off with a bundle, instead of repairing it
+    #[arg(long)]
+    pub handoff: bool,
+}
 
 #[derive(Debug, Args)]
 pub struct StatusArgs {
@@ -181,4 +224,50 @@ pub struct StatusArgs {
     /// Print the snapshot as JSON on stdout
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CheckArgs {
+    /// A command the prompt lists: bootstrap, build, lint, test, or a row as U-###.<n>
+    pub label: Option<String>,
+    /// Answer `vitrify probe`'s boundary check
+    #[arg(long, conflicts_with_all = ["label", "command"])]
+    pub probe: bool,
+    /// A narrowed command to run, after `--`, such as one test file
+    #[arg(last = true, value_name = "COMMAND")]
+    pub command: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct NoteArgs {
+    /// The note; without it, the notes of the SDD and its upstream SDDs
+    #[arg(value_name = "TEXT")]
+    pub text: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct RepairArgs {
+    /// What to repair: <slug> for an SDD's whole failure, <slug>:U-### for one unit
+    #[arg(required = true, value_name = "TARGET")]
+    pub targets: Vec<String>,
+    /// What you found, for every session's prompt
+    #[arg(long, value_name = "TEXT")]
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct EditArgs {
+    /// Drop the edit worktree's changes that did not land, then reset it
+    #[arg(long)]
+    pub discard: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LandArgs {
+    /// Why: the commit message's body
+    #[arg(short = 'm', long = "message", value_name = "WHY")]
+    pub message: Option<String>,
+    /// Print what would land, and land nothing
+    #[arg(long)]
+    pub dry_run: bool,
 }

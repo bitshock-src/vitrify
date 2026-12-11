@@ -1,4 +1,4 @@
-//! `vitrify run` end to end, milestone 5: interrupts and resume, mainline
+//! `vitrify run` end to end: interrupts and resume, mainline
 //! moving during a run, shell commands in generate sessions, and what
 //! `vitrify status` shows of a run while it runs and after.
 
@@ -188,19 +188,22 @@ fn mainline_moving_on_an_input_tests_the_sdd_again_before_publishing() {
 // ---- 25: a generate session that runs a command ---------------------------
 
 #[test]
-fn a_generate_session_that_runs_a_shell_command_lands_and_is_counted() {
+fn a_generate_sessions_command_outside_vitrify_check_is_refused() {
+    // Claude Code runs generate under --permission-mode dontAsk with only
+    // `Bash(vitrify check *)` and `Bash(vitrify note *)` allowed: any other
+    // command is refused, the session goes on, and its unit lands
     let mut env = Env::calc();
-    env.script("calc:U-003#1=copy+shell:ls");
+    env.script("calc:U-003#1=copy+shell:touch made-by-a-shell");
     run(&env, 0);
     let events = env.events();
     let landed = named(&events, "landed")
         .into_iter()
         .find(|e| e["unit"] == "U-003")
         .unwrap();
-    assert_eq!(landed["commands"], serde_json::json!(["ls"]));
+    assert_eq!(landed["commands"], serde_json::json!([]));
     let report = env.report();
     assert!(
-        report.contains("generate sessions that ran commands: 1"),
+        report.contains("commands outside vitrify check 0"),
         "{report}"
     );
 }
@@ -297,4 +300,60 @@ fn status_follows_a_run_to_its_end_and_exits_with_its_status() {
     assert_eq!(snap["state"], "blocked");
     assert_eq!(snap["report"]["verdict"], "blocked");
     assert_eq!(snap["report"]["figures"]["sessions"]["generate"], 4);
+}
+
+// ---- what sessions report reaches every record -------------------------------
+
+#[test]
+fn a_done_report_with_problems_reaches_every_record() {
+    let mut env = Env::calc();
+    env.script(
+        "calc:U-003#1=copy+problem:tests/test_cli.py imports calc.cli, which no unit owns+decide:kept the tokens in a list",
+    );
+    run(&env, 0);
+    let events = env.events();
+    let ended = named(&events, "session-ended")
+        .into_iter()
+        .find(|e| e["unit"] == "U-003")
+        .expect("U-003's session ended");
+    assert_eq!(ended["outcome"], "done");
+    assert_eq!(
+        ended["problems"],
+        serde_json::json!(["tests/test_cli.py imports calc.cli, which no unit owns"])
+    );
+    assert_eq!(
+        ended["decisions"],
+        serde_json::json!(["kept the tokens in a list"])
+    );
+    assert!(
+        ended["notes"]
+            .as_str()
+            .unwrap()
+            .starts_with("stub calc:U-003"),
+        "{ended}"
+    );
+    assert!(
+        ended["closing"]
+            .as_str()
+            .unwrap()
+            .starts_with("stub calc:U-003")
+    );
+    let report = env.report();
+    assert!(
+        report.contains("reported    problems 1 · decisions 1 · questions 0"),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "note   calc U-003 problem: tests/test_cli.py imports calc.cli, which no unit owns"
+        ),
+        "{report}"
+    );
+    let run_json: Value = serde_json::from_str(
+        &std::fs::read_to_string(env.last_run().unwrap().join("run.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(run_json["format"], 2);
+    assert_eq!(run_json["report"]["figures"]["reported"]["problems"], 1);
+    assert_eq!(run_json["report"]["figures"]["reported"]["decisions"], 1);
 }

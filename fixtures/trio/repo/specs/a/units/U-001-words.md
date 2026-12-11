@@ -17,17 +17,20 @@ consumes: [C-001]
 - **U-001.R3** — THE SYSTEM SHALL return from `count_words` the number of words `split_words`
   returns, 0 for the empty string.
 
-## Implementation
+## Constraints
 
-- Create `a/words.py` exporting `split_words` and `count_words`, surface per C-001.
+- Import nothing: each module of `a` stands alone (Ground Rules).
+
+## Approach
+
+- `a/words.py` exports `split_words` and `count_words`, surface per C-001.
 - `split_words`: one scan, collecting characters while `ch.isalnum()` and closing the current
   word at any other character and at the end.
 - `count_words`: `len(split_words(text))`.
-- Import nothing.
-- Write `tests/a/test_words.py`, with the Ground Rules' `need` helper: `test_split` asserts
-  `split_words("Hello, big world!") == ["Hello", "big", "world"]` (R1, R2); `test_separators`
-  asserts `split_words("a-b_c  d") == ["a", "b", "c", "d"]` (R2); `test_count` asserts
-  `count_words("one two three") == 3` and `count_words("") == 0` (R3).
+- Tests in `tests/a/test_words.py`, with the Ground Rules' `need` helper, for example:
+  `split_words("Hello, big world!") == ["Hello", "big", "world"]` (R1, R2);
+  `split_words("a-b_c  d") == ["a", "b", "c", "d"]` (R2); `count_words("one two three") == 3`
+  and `count_words("") == 0` (R3).
 
 ## Verification
 

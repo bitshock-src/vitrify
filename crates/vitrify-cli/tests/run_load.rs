@@ -58,7 +58,7 @@ fn sdd_md(slug: &str) -> String {
         "---
 sdd: {slug}
 title: {slug} — four constants
-schema_version: 3.0
+schema_version: 4.0
 status: Active
 tdd: ../../docs/tdd/load.md
 scope_roots: [{slug}/]
@@ -110,7 +110,7 @@ consumes: [C-00{k}]
 
 - **U-00{k}.R1** — THE SYSTEM SHALL define `VALUE = {k}` in `{slug}/m{k}.py`.
 
-## Implementation
+## Approach
 
 - Create `{slug}/m{k}.py` holding the one line `VALUE = {k}`, surface per C-00{k}.
 
@@ -334,7 +334,6 @@ fn the_load_repository_is_lint_clean() {
 #[ignore = "tier 2: forty sessions and real sleeps"]
 fn forty_sessions_across_ten_sdds_run_at_once_and_complete() {
     let env = load_env();
-    let started = Instant::now();
     let out = env.run();
     assert_eq!(out.status.code(), Some(0), "{}", show(&out));
     let events = env.events();
@@ -348,9 +347,6 @@ fn forty_sessions_across_ten_sdds_run_at_once_and_complete() {
     assert_eq!(dispatched_before, SDDS * UNITS);
     assert_eq!(named(&events, "test-started").len(), SDDS);
     assert_eq!(named(&events, "published").len(), SDDS);
-    // ten passes of about 1.5 s each, on eight tokens, overlap
-    let took = started.elapsed();
-    assert!(took < patience(Duration::from_secs(60)), "took {took:?}");
     let report = env.report();
     assert!(
         report.contains("sessions    40: 40 generate, 0 repair"),

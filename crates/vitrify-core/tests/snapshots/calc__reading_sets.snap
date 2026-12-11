@@ -7,29 +7,29 @@ expression: pretty(&sets)
     "parts": [
       {
         "path": "specs/calc/sdd.md",
-        "bytes": 2656
+        "bytes": 2697
       },
       {
         "path": "specs/calc/units/U-001-errors.md",
-        "bytes": 1483
+        "bytes": 1504
       },
       {
         "path": "specs/calc/contracts/C-001-errors.md",
         "bytes": 1509
       }
     ],
-    "bytes": 5648,
+    "bytes": 5710,
     "budget": 65536
   },
   "U-002": {
     "parts": [
       {
         "path": "specs/calc/sdd.md",
-        "bytes": 2656
+        "bytes": 2697
       },
       {
         "path": "specs/calc/units/U-002-tokenizer.md",
-        "bytes": 2138
+        "bytes": 2234
       },
       {
         "path": "specs/calc/contracts/C-001-errors.md",
@@ -40,18 +40,18 @@ expression: pretty(&sets)
         "bytes": 1806
       }
     ],
-    "bytes": 8109,
+    "bytes": 8246,
     "budget": 65536
   },
   "U-003": {
     "parts": [
       {
         "path": "specs/calc/sdd.md",
-        "bytes": 2656
+        "bytes": 2697
       },
       {
         "path": "specs/calc/units/U-003-evaluator.md",
-        "bytes": 2749
+        "bytes": 2832
       },
       {
         "path": "specs/calc/contracts/C-001-errors.md",
@@ -66,18 +66,18 @@ expression: pretty(&sets)
         "bytes": 1506
       }
     ],
-    "bytes": 10226,
+    "bytes": 10350,
     "budget": 65536
   },
   "U-004": {
     "parts": [
       {
         "path": "specs/calc/sdd.md",
-        "bytes": 2656
+        "bytes": 2697
       },
       {
         "path": "specs/calc/units/U-004-cli.md",
-        "bytes": 2440
+        "bytes": 2434
       },
       {
         "path": "specs/calc/contracts/C-001-errors.md",
@@ -96,7 +96,7 @@ expression: pretty(&sets)
         "bytes": 1279
       }
     ],
-    "bytes": 11196,
+    "bytes": 11231,
     "budget": 65536
   }
 }

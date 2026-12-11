@@ -10,7 +10,8 @@ from its spec alone, and see how an edit is planned. To work through a coding ag
 - git, and a Rust toolchain (1.89 or later) to install vitrify.
 - `python3` 3.10 or later: calc is a Python package, and its commands run with `python3`.
 - At least one harness CLI on your PATH and signed in: `claude` (Claude Code), `codex` or
-  `opencode`. The run's coding sessions go through it, headless, with its sign-in.
+  `opencode` (2.4.3 or later). The run's coding sessions go through it, headless, with its
+  sign-in.
 
 ## 1. Install and set up
 
@@ -24,7 +25,9 @@ vitrify init
 session plays, then probes git, each harness CLI and each role by running it once. It prints one
 line per check, `ok:`, `FAIL:` or `untested:` (a harness that is not installed is `untested`, not
 a failure), and exits 0 when no check fails, or 2 when one does, saying what to fix; the file is
-written either way, and a second `vitrify init` refuses. After fixing a failure, or after any
+written either way, and a second `vitrify init` refuses. A role whose sessions check their own
+work is also asked to run `vitrify check --probe` and then a command its shell must refuse; its
+line ends `· check tool works` when both went as they should. After fixing a failure, or after any
 upgrade of vitrify or of a harness, run:
 
 ```sh
@@ -61,10 +64,13 @@ calc/__init__.py                 the package root, written with the spec
 tests/                           the acceptance suite, written with the spec
 ```
 
-No code yet: `calc/tokenizer.py` and the rest are what the run writes. Open
-`specs/calc/units/U-002-tokenizer.md` and `specs/calc/contracts/C-002-token-stream.md` to see
-what a session gets: requirements, exact implementation steps, and an exact surface.
-[concepts/specs.md](../concepts/specs.md) walks through every part.
+No code yet: `calc/tokenizer.py` and the rest are what the run writes. The spec is at schema 4.0,
+the one `vitrify schema sdd` prints. Open `specs/calc/units/U-002-tokenizer.md` and
+`specs/calc/contracts/C-002-token-stream.md` to see what a session gets: requirements, Constraints
+that bind with their reasons, an Approach it may follow or depart from, the rows its code must
+pass, and an exact surface. `sdd.md`'s commands include `check: python3 -m py_compile`, which a
+session runs on its own files before it reports. [concepts/specs.md](../concepts/specs.md) walks
+through every part.
 
 The acceptance suite already runs. Each module skips while its subject does not exist:
 
@@ -108,24 +114,33 @@ when the probe recorded no working one.
 vitrify run
 ```
 
-The run prints its header (its job id, mainline, the harness, the worker and job counts, and a
-`Watch: vitrify status --follow` line) and the plan, then, in a terminal, one line per event.
-Four sessions start at once, one per unit, each writing only the file its unit owns. When all
-four have landed, calc gets one test pass: Build (calc's Bootstrap is `none`), then Lint and the
-whole suite one after the other, with the four units' rows running beside them. It passes, and
-calc is published to `main` in one commit. The run ends with its report:
+The run prints its header (its job id, mainline, the harness, the mode, the worker and job
+counts, each role's model, effort and brief, and a `Watch: vitrify status --follow` line) and the
+plan, then, in a terminal, one line per event. Four sessions start at once, one per unit, each
+writing only the file its unit owns and, where its role has the check tool, checking it with
+`vitrify check` before it reports. When all four have landed, calc gets one test pass: Build
+(calc's Bootstrap is `none`), then Lint and the whole suite one after the other, with the four
+units' rows running beside them. It passes, and calc is published to `main` in one commit. The run
+ends with its report:
 
 ```text
 Complete.
   calc   published  3e9f2a1  generated 4 · 1 test pass
 first pass  1 of 1 tested SDDs passed their first test pass · 4 of 4 generated units needed no repair
-failures    0: 0 attributed by path, 0 by the judge · 0 across units · repairs that fixed their failure: 0 of 0
-sessions    4: 4 generate, 0 repair · generate sessions that ran commands: 0
+failures    0: 0 placed by path, 0 unplaced · 0 across units · repairs that fixed their failure: 0 of 0
+sessions    4: 4 generate, 0 repair · checks 6 (0 refused, 0 capped) · commands outside vitrify check 0
+reported    problems 0 · decisions 2 · questions 0
+roles       generate opus/medium lean · repair opus/high lean
 2m48s · generate 2m31s · test 4s · 0 repair cycles · $0.92
 ```
 
-Your commit, times and cost will differ. When a first pass fails, the report shows the repair
-sessions and test passes that fixed it; see [run-from-the-shell.md](run-from-the-shell.md).
+Your commit, times, counts and cost will differ. `checks` counts what the sessions ran through
+`vitrify check`; `reported` counts what their reports held, such as the choices they made where
+the spec left one to the unit; `roles` shows each role's model, effort and brief. When a first
+pass fails, calc gets a repair session that reads the whole failure, and is tested again; the
+report counts both. `vitrify run --handoff` instead stops a failing SDD at once and writes a bundle
+of its failure for you to act on. See [run-from-the-shell.md](run-from-the-shell.md) and
+[fix-a-blocked-run.md](fix-a-blocked-run.md).
 
 Your checkout had `main` checked out, so it followed the publish. Try calc:
 

@@ -30,7 +30,7 @@ fn repo() -> Repo {
         .unwrap();
     assert!(ok.success());
     let home = tempfile::tempdir().unwrap();
-    std::fs::write(home.path().join("config.toml"), "schema = 2\n").unwrap();
+    std::fs::write(home.path().join("config.toml"), "schema = 3\n").unwrap();
     Repo { repo, home }
 }
 
@@ -56,6 +56,8 @@ fn info() -> RunInfo {
         mainline: "main".into(),
         remote: None,
         harness: "claude".into(),
+        mode: "repair".into(),
+        roles: vec![],
         workers: 4,
         jobs: 2,
         sdds: BTreeMap::from([
@@ -80,6 +82,9 @@ fn info() -> RunInfo {
 fn report(verdict: Verdict) -> Report {
     Report {
         verdict,
+        mode: "repair".into(),
+        work: None,
+        roles: vec![],
         sdds: vec![SddLine {
             slug: "calc".into(),
             outcome: Outcome::Published {
@@ -159,6 +164,41 @@ fn a_running_run_shows_phases_sessions_and_failing_steps() {
     // --json is run.json as it is on disk
     let on_disk = std::fs::read_to_string(rec.dir().snapshot()).unwrap();
     r.status(&["--json"]).assert().success().stdout(on_disk);
+}
+
+#[test]
+fn a_repair_of_a_whole_sdd_shows_as_its_sdd_with_its_quiet_time_and_bundles_so_far() {
+    let r = repo();
+    let _lock = RunLock::acquire(r.root()).unwrap();
+    let mut rec = Recorder::start(r.root(), info()).unwrap();
+    rec.update(|s| {
+        s.sessions.push(SessionInFlight {
+            sdd: "calc".into(),
+            unit: String::new(),
+            role: Role::Repair,
+            attempt: 1,
+            since: "2026-11-27T10:15:02Z".into(),
+        });
+        s.handoff
+            .insert("api".into(), ".vitrify/runs/x/handoff/api.md".into());
+    })
+    .unwrap();
+    // its log is named for the SDD's repair
+    let log = rec.dir().session_file("calc", "repair", 1, "out");
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(&log, "{}\n").unwrap();
+
+    let out = r.status(&[]).assert().success();
+    let text = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    assert!(text.contains(" · mode repair\n"), "{text}");
+    assert!(
+        text.contains("  calc  repair  attempt 1  since 2026-11-27T10:15:02Z  quiet "),
+        "{text}"
+    );
+    assert!(
+        text.contains("handoff bundles\n  api  .vitrify/runs/x/handoff/api.md\n"),
+        "{text}"
+    );
 }
 
 #[test]

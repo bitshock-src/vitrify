@@ -4,8 +4,8 @@
 //! [`crate::harness_cli`] carries out and streams in the harness's format.
 //!
 //! A prompt whose first line is `vitrify generate <slug>:<U-###>`,
-//! `vitrify repair <slug>:<U-###>` or `vitrify judge <slug>` is a session or
-//! a judge call, scripted through variables:
+//! `vitrify repair <slug>:<U-###>` or `vitrify repair <slug>` (a repair of
+//! the SDD's whole failure) is a session, scripted through variables:
 //!
 //! - `STUB_REFERENCE`: the reference tree, mirroring repository paths, the
 //!   unit's files are copied from.
@@ -13,12 +13,13 @@
 //!   default `$STUB_REFERENCE/../defects`.
 //! - `STUB_STATE`: a directory of attempt counters. Attempt n of a unit is
 //!   its nth invocation across roles and runs, claimed by creating
-//!   `<slug>-<U-###>-<n>` (`<slug>-judge-<n>` for the judge).
+//!   `<slug>-<U-###>-<n>` (`<slug>-repair-<n>` for an SDD's repair).
 //! - `STUB_LOG`: a file that gets one line as each invocation starts and
 //!   ends, `start|end <role> <subject> <n> <unix ms>`.
 //! - `STUB_COST_USD`: the cost reported (default 0.01).
 //! - `STUB_SCRIPT`: the rules of [`crate::script`]; a session no rule
-//!   covers copies its files, a judge no rule covers finds no action.
+//!   covers copies its files: a unit's own, or for an SDD's repair those of
+//!   every unit of the SDD and its upstream SDDs.
 //!
 //! Any other prompt keeps the probe behaviour: `Reply with the single word
 //! OK` answers `OK`, anything else fails. `STUB_RUN=<command>` makes any
@@ -44,6 +45,10 @@ pub enum Step {
     Write { path: String, content: Vec<u8> },
     /// A command run with no tool call to show for it.
     Exec(String),
+    /// A pause with no output at all.
+    Pause(u64),
+    /// A pause that writes a stream line every 200 ms.
+    Beat(u64),
 }
 
 /// The session's reply.
@@ -61,6 +66,9 @@ pub struct Reply {
     pub stderr: Option<String>,
     /// The `STUB_LOG` line written when the session has ended.
     pub end_log: Option<String>,
+    /// The stream ends on this error kind (`rate-limit`) instead of a
+    /// result.
+    pub error: Option<String>,
 }
 
 impl Reply {
@@ -72,6 +80,7 @@ impl Reply {
             finished: true,
             stderr: None,
             end_log: None,
+            error: None,
         }
     }
 }
@@ -101,6 +110,18 @@ fn answer(request: &Request) -> Reply {
     if request.prompt.trim() == PROBE_PROMPT {
         return Reply::text("OK");
     }
+    // the probe of a check tool's boundary: the allowed call, the refused
+    // one, then the answer
+    if request.prompt.contains("`vitrify check --probe`") {
+        return Reply {
+            steps: vec![
+                Step::Shell("vitrify check --probe".into()),
+                Step::Shell("touch vitrify-probe-denied".into()),
+                Step::Text("OK".into()),
+            ],
+            ..Reply::text("")
+        };
+    }
     Reply {
         exit: 1,
         ..Reply::text(format!(
@@ -112,10 +133,10 @@ fn answer(request: &Request) -> Reply {
 
 /// What a prompt's first line says.
 struct Marker {
-    /// `generate`, `repair` or `judge`.
+    /// `generate` or `repair`.
     role: String,
     slug: String,
-    /// `None` for the judge.
+    /// `None` for a repair of the SDD's whole failure.
     unit: Option<String>,
 }
 
@@ -128,7 +149,7 @@ impl Marker {
             return None;
         }
         match role {
-            "generate" | "repair" => {
+            "generate" | "repair" if subject.contains(':') => {
                 let (slug, unit) = subject.split_once(':')?;
                 unit.starts_with("U-").then(|| Marker {
                     role: role.to_string(),
@@ -136,7 +157,7 @@ impl Marker {
                     unit: Some(unit.to_string()),
                 })
             }
-            "judge" if !subject.contains(':') => Some(Marker {
+            "repair" => Some(Marker {
                 role: role.to_string(),
                 slug: subject.to_string(),
                 unit: None,
@@ -145,17 +166,17 @@ impl Marker {
         }
     }
 
-    /// `calc:U-004`, or `judge:calc`: the subject of its script rules.
+    /// `calc:U-004`, or `calc:repair`: the subject of its script rules.
     fn subject(&self) -> String {
         match &self.unit {
             Some(unit) => format!("{}:{unit}", self.slug),
-            None => format!("judge:{}", self.slug),
+            None => format!("{}:repair", self.slug),
         }
     }
 
     /// The name of its attempt counters, without the attempt.
     fn counter(&self) -> String {
-        format!("{}-{}", self.slug, self.unit.as_deref().unwrap_or("judge"))
+        format!("{}-{}", self.slug, self.unit.as_deref().unwrap_or("repair"))
     }
 }
 
@@ -221,10 +242,7 @@ fn scripted(request: &Request, marker: &Marker) -> Reply {
     let actions = match script::actions_for(&script, &marker.subject(), n) {
         Some(Ok(actions)) => actions,
         Some(Err(e)) => return script_error(e),
-        None if marker.unit.is_some() => vec![Action::Copy],
-        None => vec![Action::Verdict(
-            r#"{"actions":[],"environment":"stub judge has no script"}"#.to_string(),
-        )],
+        None => vec![Action::Copy],
     };
     if let Some(ms) = actions.iter().find_map(|a| match a {
         Action::Sleep(ms) => Some(*ms),
@@ -235,10 +253,7 @@ fn scripted(request: &Request, marker: &Marker) -> Reply {
     let cost = env("STUB_COST_USD")
         .and_then(|c| c.parse().ok())
         .unwrap_or(0.01);
-    let mut reply = match &marker.unit {
-        Some(unit) => session(request, &marker.slug, unit, &actions),
-        None => judge(request, &actions),
-    };
+    let mut reply = session(request, &marker.slug, marker.unit.as_deref(), &actions);
     reply.cost_usd = cost;
     reply.end_log = Some(line("end"));
     reply
@@ -278,13 +293,37 @@ fn copy_steps(owns: &[String], overlay: Option<&Path>) -> Result<Vec<Step>, Stri
     Ok(steps)
 }
 
-fn session(request: &Request, slug: &str, unit: &str, actions: &[Action]) -> Reply {
-    let owns = match unit::owns(&request.cwd, slug, unit) {
-        Ok(owns) => owns,
-        Err(e) => return script_error(e),
+/// A session of a unit (`unit` set), or a repair of the SDD's whole
+/// failure, whose `copy` copies every unit's files in its scope.
+fn session(request: &Request, slug: &str, unit: Option<&str>, actions: &[Action]) -> Reply {
+    let owns = match unit {
+        Some(unit) => match unit::owns(&request.cwd, slug, unit) {
+            Ok(owns) => owns,
+            Err(e) => return script_error(e),
+        },
+        None => {
+            let mut all = Vec::new();
+            for s in unit::scope(&request.cwd, slug) {
+                for u in unit::units(&request.cwd, &s) {
+                    match unit::owns(&request.cwd, &s, &u) {
+                        Ok(owns) => all.extend(owns),
+                        Err(e) => return script_error(e),
+                    }
+                }
+            }
+            all
+        }
     };
+    let first_unit = unit::units(&request.cwd, slug)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "U-001".to_string());
     let mut steps = Vec::new();
-    let mut outcome = ("done", None::<String>, None::<String>);
+    let mut questions: Vec<String> = Vec::new();
+    let mut environment: Option<String> = None;
+    let mut elsewhere: Option<String> = None;
+    let mut problems: Vec<String> = Vec::new();
+    let mut decisions: Vec<String> = Vec::new();
     let mut report = true;
     let mut did = Vec::new();
     for action in actions {
@@ -298,19 +337,52 @@ fn session(request: &Request, slug: &str, unit: &str, actions: &[Action]) -> Rep
                 .iter()
                 .map(|p| Step::Write {
                     path: p.clone(),
-                    content: format!("written by the stub outside {slug}:{unit}'s owns\n")
-                        .into_bytes(),
+                    content: format!(
+                        "written by the stub outside {slug}:{}'s owns\n",
+                        unit.unwrap_or("repair")
+                    )
+                    .into_bytes(),
                 })
                 .collect()),
             Action::Shell(c) => Ok(vec![Step::Shell(c.clone())]),
             Action::Exec(c) => Ok(vec![Step::Exec(c.clone())]),
             Action::Question(q) => {
-                outcome = ("blocked", Some(q.clone()), None);
+                questions.push(q.clone());
                 Ok(Vec::new())
             }
             Action::Environment(e) => {
-                outcome = ("blocked", None, Some(e.clone()));
+                environment = Some(e.clone());
                 Ok(Vec::new())
+            }
+            Action::Elsewhere(e) => {
+                elsewhere = Some(e.clone());
+                Ok(Vec::new())
+            }
+            Action::Problem(p) => {
+                problems.push(p.clone());
+                Ok(Vec::new())
+            }
+            Action::Decide(d) => {
+                decisions.push(d.clone());
+                Ok(Vec::new())
+            }
+            Action::Check(args) => Ok(vec![Step::Shell(
+                format!("vitrify check {args}").trim_end().to_string(),
+            )]),
+            Action::Note(text) => Ok(vec![Step::Shell(format!(
+                "vitrify note '{}'",
+                text.replace('\'', "'\\''")
+            ))]),
+            Action::Stall(ms) => Ok(vec![Step::Pause(*ms)]),
+            Action::Beat(ms) => Ok(vec![Step::Beat(*ms)]),
+            Action::RateLimit => {
+                return Reply {
+                    steps,
+                    exit: 1,
+                    error: Some("rate-limit".to_string()),
+                    stderr: Some("API Error: 429 rate limit exceeded".to_string()),
+                    ..Reply::text("")
+                };
             }
             Action::Silent => {
                 report = false;
@@ -326,10 +398,6 @@ fn session(request: &Request, slug: &str, unit: &str, actions: &[Action]) -> Rep
                 };
             }
             Action::Sleep(_) | Action::Noop => Ok(Vec::new()),
-            Action::Verdict(_) | Action::Unreadable => Err(format!(
-                "{} is a judge action, not a session's",
-                action.name()
-            )),
         };
         match more {
             Ok(more) => steps.extend(more),
@@ -337,61 +405,44 @@ fn session(request: &Request, slug: &str, unit: &str, actions: &[Action]) -> Rep
         }
         did.push(action.name());
     }
-    let mut text = format!("stub {slug}:{unit}: {}", did.join(", "));
+    let who = match unit {
+        Some(u) => format!("{slug}:{u}"),
+        None => format!("{slug} repair"),
+    };
+    let mut text = format!("stub {who}: {}", did.join(", "));
     if report {
-        let (outcome, question, environment) = outcome;
+        let blocked = !questions.is_empty() || environment.is_some() || elsewhere.is_some();
         let mut line = serde_json::json!({
-            "unit": unit, "outcome": outcome, "question": question, "notes": text.clone(),
+            "outcome": if blocked { "blocked" } else { "done" },
+            "environment": environment,
+            "elsewhere": elsewhere,
+            "decisions": decisions,
+            "problems": problems,
+            "notes": text.clone(),
         });
-        if let Some(e) = environment {
-            line["environment"] = serde_json::Value::String(e);
+        match unit {
+            Some(u) => {
+                line["unit"] = serde_json::Value::String(u.to_string());
+                line["questions"] = serde_json::json!(questions);
+            }
+            None => {
+                // a question of an SDD's repair names the unit it parks:
+                // `<slug>:U-### text`, else the SDD's first unit
+                let named: Vec<serde_json::Value> = questions
+                    .iter()
+                    .map(|q| {
+                        let (u, text) = match q.split_once(' ') {
+                            Some((u, rest)) if u.contains(":U-") => (u.to_string(), rest),
+                            _ => (format!("{slug}:{first_unit}"), q.as_str()),
+                        };
+                        serde_json::json!({"unit": u, "question": text})
+                    })
+                    .collect();
+                line["sdd"] = serde_json::Value::String(slug.to_string());
+                line["questions"] = serde_json::Value::Array(named);
+            }
         }
         text = format!("{text}\n{line}");
-    }
-    steps.push(Step::Text(text));
-    Reply {
-        steps,
-        ..Reply::text("")
-    }
-}
-
-fn judge(request: &Request, actions: &[Action]) -> Reply {
-    let mut steps = Vec::new();
-    let mut text = String::from("stub judge: nothing decided");
-    for action in actions {
-        match action {
-            Action::Verdict(v) => {
-                let json = match v.strip_prefix('@') {
-                    Some(file) => match std::fs::read_to_string(request.cwd.join(file)) {
-                        Ok(json) => json,
-                        Err(e) => return script_error(format!("{file}: {e}")),
-                    },
-                    None => v.clone(),
-                };
-                text = format!("stub judge\n{}", json.trim());
-            }
-            Action::Unreadable => {
-                text = "stub judge: I could not decide what went wrong here.".to_string();
-            }
-            Action::Exec(c) => steps.push(Step::Exec(c.clone())),
-            Action::Shell(c) => steps.push(Step::Shell(c.clone())),
-            Action::Sleep(_) => {}
-            Action::Crash => {
-                return Reply {
-                    steps,
-                    exit: 1,
-                    finished: false,
-                    stderr: Some("stub: crashed".to_string()),
-                    ..Reply::text("")
-                };
-            }
-            other => {
-                return script_error(format!(
-                    "{} is a session action, not the judge's",
-                    other.name()
-                ));
-            }
-        }
     }
     steps.push(Step::Text(text));
     Reply {
@@ -411,9 +462,9 @@ mod tests {
             (m.role.as_str(), m.subject()),
             ("repair", "calc:U-004".to_string())
         );
-        let j = Marker::read("vitrify judge calc\n").unwrap();
-        assert_eq!(j.subject(), "judge:calc");
-        assert_eq!(j.counter(), "calc-judge");
+        let r = Marker::read("vitrify repair calc\n").unwrap();
+        assert_eq!(r.subject(), "calc:repair");
+        assert_eq!(r.counter(), "calc-repair");
         assert!(Marker::read("Reply with the single word OK").is_none());
         assert!(Marker::read("vitrify generate calc").is_none());
     }

@@ -20,14 +20,18 @@ consumes: [C-001]
   `CalcError` is constructed with a `code` not in `CODES`, THEN THE SYSTEM SHALL raise
   `ValueError`, not `CalcError`.
 
-## Implementation
+## Constraints
 
-- Create `calc/errors.py` implementing C-001 exactly: define `CODES` first, then `CalcError`.
+- Export exactly `CODES` and `CalcError` from `calc/errors.py`, and nothing else: every other unit
+  imports this module, and C-001 is its whole surface.
+
+## Approach
+
+- Define `CODES` first, then `CalcError`.
 - In the constructor: validate `code` against `CODES` and raise `ValueError` naming the bad code
   (R4); call `super().__init__(message)` so standard exception rendering carries the message (R3);
   then bind the `code`, `message` and `pos` attributes (R2).
-- Export exactly `CODES` and `CalcError`; add nothing else to the module surface (C-001).
-- No imports are required.
+- No imports are needed.
 - The pre-written `tests/test_errors.py` checks this unit.
 
 ## Verification

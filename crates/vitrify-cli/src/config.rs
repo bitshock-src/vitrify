@@ -19,8 +19,8 @@ use crate::harness::{Kind, ProbeRecord, Profiles};
 use crate::home;
 
 /// The format of both settings files. The home file starts with
-/// `schema = 2`; any other value is refused.
-pub const SCHEMA: i64 = 2;
+/// `schema = 3`; any other value is refused.
+pub const SCHEMA: i64 = 3;
 
 /// The settings in force, typed. Other commands read them through
 /// [`current`].
@@ -47,12 +47,13 @@ pub struct RunSettings {
     /// Test commands at once. The setting's 0 is resolved here to one per
     /// core, so this is never 0.
     pub jobs: usize,
-    /// A session's wall-clock limit.
-    pub session_timeout_minutes: u64,
-    /// Repairs per unit per run before the judge decides.
-    pub repair_attempts: u32,
     /// Test passes per SDD per run after its first.
     pub repair_cycles: u32,
+    /// A session whose output stays silent this long is stopped.
+    pub stall_seconds: u64,
+    /// A check a session runs is refused when its last run took longer, and
+    /// cut off when it runs longer.
+    pub check_seconds: u64,
     /// Where the session pool and test checkouts live; empty is
     /// `<home>/worktrees/<repo>-<hash>`.
     pub worktree_dir: String,
@@ -399,7 +400,7 @@ fn quoted(set: &[&str]) -> String {
         .join(", ")
 }
 
-/// The ten settings, in [`Settings::from_values`] order.
+/// The settings, by name.
 const KEYS: [Key; 10] = [
     Key {
         name: "mainline",
@@ -414,16 +415,16 @@ const KEYS: [Key; 10] = [
         default: Default_::Count(0, 0),
     },
     Key {
-        name: "run.session_timeout_minutes",
-        default: Default_::Count(30, 1),
-    },
-    Key {
-        name: "run.repair_attempts",
-        default: Default_::Count(3, 0),
-    },
-    Key {
         name: "run.repair_cycles",
         default: Default_::Count(5, 0),
+    },
+    Key {
+        name: "run.stall_seconds",
+        default: Default_::Count(300, 1),
+    },
+    Key {
+        name: "run.check_seconds",
+        default: Default_::Count(90, 1),
     },
     Key {
         name: "run.worktree_dir",
@@ -444,34 +445,47 @@ const KEYS: [Key; 10] = [
 ];
 
 impl Settings {
+    /// The typed settings of `values`, which hold one value per [`KEYS`]
+    /// entry, in its order.
     fn from_values(values: &[Value]) -> Settings {
-        let s = |i: usize| match &values[i] {
+        let at = |name: &str| -> &Value {
+            let i = KEYS
+                .iter()
+                .position(|k| k.name == name)
+                .expect("every setting read is in KEYS");
+            &values[i]
+        };
+        let s = |name: &str| match at(name) {
             Value::Str(s) => s.clone(),
             Value::Int(n) => n.to_string(),
         };
-        let n = |i: usize| match &values[i] {
+        let n = |name: &str| match at(name) {
             Value::Int(n) => *n as u64,
             Value::Str(_) => 0,
         };
-        let jobs = match n(2) {
+        let jobs = match n("run.jobs") {
             0 => std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
             n => n as usize,
         };
         Settings {
-            mainline: s(0),
-            authoring: AuthoringSettings { approval: s(9) },
+            mainline: s("mainline"),
+            authoring: AuthoringSettings {
+                approval: s("authoring.approval"),
+            },
             run: RunSettings {
-                workers: n(1) as usize,
+                workers: n("run.workers") as usize,
                 jobs,
-                session_timeout_minutes: n(3),
-                repair_attempts: n(4) as u32,
-                repair_cycles: n(5) as u32,
-                worktree_dir: s(6),
+                repair_cycles: n("run.repair_cycles") as u32,
+                stall_seconds: n("run.stall_seconds"),
+                check_seconds: n("run.check_seconds"),
+                worktree_dir: s("run.worktree_dir"),
             },
             lint: LintSettings {
-                readset_budget_bytes: n(7),
+                readset_budget_bytes: n("lint.readset_budget_bytes"),
             },
-            harness: HarnessSettings { preferred: s(8) },
+            harness: HarnessSettings {
+                preferred: s("harness.preferred"),
+            },
         }
     }
 }
@@ -479,7 +493,7 @@ impl Settings {
 /// What `vitrify init` writes to `~/.vitrify/config.toml`, before the probe
 /// record it appends: every setting at its default and the shipped role
 /// profiles.
-pub const DEFAULT_CONFIG: &str = r#"schema = 2                     # this file's format; any other value is refused
+pub const DEFAULT_CONFIG: &str = r#"schema = 3                     # this file's format; any other value is refused
 
 # vitrify's settings on this machine. `vitrify init` wrote every setting at
 # its default, and the file is yours from now on: only `vitrify probe`
@@ -498,9 +512,11 @@ approval = "human"             # who sets a TDD Approved: "human" or "agent";
 [run]
 workers = 20                   # sessions at once
 jobs = 0                       # test commands at once; 0 = one per core
-session_timeout_minutes = 30   # a session's wall-clock limit
-repair_attempts = 3            # repairs per unit per run before the judge decides
-repair_cycles = 5              # test passes per SDD per run after its first
+repair_cycles = 5              # repair sessions per SDD per run, each followed by a test
+                               #   pass; after the last, the SDD is handed off
+stall_seconds = 300            # a session whose output stays silent this long is stopped
+check_seconds = 90             # a session's check is refused when it last took longer,
+                               #   and cut off when it runs longer
 worktree_dir = ""              # where the session pool and test checkouts live;
                                #   "" = ~/.vitrify/worktrees/<repo>-<hash>
 
@@ -514,26 +530,45 @@ preferred = ""                 # the harness a run uses; "" = the first of claud
 # Role profiles. Each harness has `model_flag` and `effort_flag`, its CLI's
 # spellings with {model} and {effort} filled in, and one table per role:
 #
-#   generate  a unit's first session: reads and writes files, runs no shell
-#   repair    a repair session: reads and writes files, and runs the failing
-#             commands in a shell to check its fix
-#   judge     failures no path explains: nothing but the prompt
+#   generate  a unit's first session: writes the unit's code and tests, and
+#             checks them with `vitrify check` before it reports
+#   repair    a repair session: reads a whole failure, fixes the code it may
+#             change, and checks its fix
 #
-# A role has `model`, `effort`, `args` (more argv, as written) and `env`
-# (variables set for its sessions). An empty model or effort leaves out its
-# flag, so the harness's own default applies. The argv goes after the
-# headless spelling the probe recorded. `vitrify init` and `vitrify probe`
-# run each role once with its flags, so a flag the CLI rejects or a model
-# the account cannot reach fails there, not in a run.
+# A role has `model`, `effort`, `brief`, `tools`, `args` (more argv, as
+# written) and `env` (variables set for its sessions). An empty model or
+# effort leaves out its flag, so the harness's own default applies.
 #
-# The profiles grant each role the permissions it needs. Sessions run in
-# pooled worktrees outside the repository, and only the paths a unit owns
-# ever land.
+# `brief` is the brief variant its sessions get: "lean" for frontier models,
+# which do best with reasons and room to decide, or "strict" for small ones,
+# which need more structure. Whoever changes a role's model sets its brief
+# too. vitrify never reads a model's name to choose anything.
+#
+# `tools` lists what the role may do, and vitrify spells it in each CLI's
+# own permission flags, so `args` may not:
+#
+#   files   read, write, edit and search files
+#   check   a shell that runs only `vitrify check` and `vitrify note`
+#   shell   a shell that runs any command
+#   agents  subagents, where the harness has them
+#
+# Claude Code sessions run with --permission-mode dontAsk, which refuses
+# whatever the tools do not allow, and without your MCP servers. Codex
+# cannot confine a shell to `vitrify check`, so its roles take `files` and
+# `shell` only. OpenCode gets its permissions in OPENCODE_CONFIG_CONTENT,
+# with --standalone. A role gets `check` in a run only where the probe
+# recorded it working.
+#
+# The argv goes after the headless spelling the probe recorded. `vitrify
+# init` and `vitrify probe` run each role once with its flags, so a flag the
+# CLI rejects or a model the account cannot reach fails there, not in a
+# run. Sessions run in pooled worktrees outside the repository, and only the
+# paths a session may change ever land.
 
 # Claude Code. --model takes an alias (opus, sonnet, fable, best) or a full
-# model name; --effort takes low, medium, high, xhigh or max. --tools sets
-# the built-in tools a session has; --allowedTools approves them without
-# asking. A CLAUDE_CODE_EFFORT_LEVEL variable in the shell outranks --effort.
+# model name; --effort takes low, medium, high, xhigh or max. Effort is a
+# quality knob: raise it first when sessions look shallow. A
+# CLAUDE_CODE_EFFORT_LEVEL variable in the shell outranks --effort.
 [harness.claude]
 model_flag = ["--model", "{model}"]
 effort_flag = ["--effort", "{effort}"]
@@ -541,67 +576,62 @@ effort_flag = ["--effort", "{effort}"]
 [harness.claude.generate]
 model = "opus"
 effort = "medium"
-args = ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,Glob,Grep", "--tools", "Read,Write,Edit,Glob,Grep"]
+brief = "lean"
+tools = ["files", "check", "agents"]
 
 [harness.claude.repair]
 model = "opus"
 effort = "high"
-args = ["--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Edit,Glob,Grep,Bash"]
+brief = "lean"
+tools = ["files", "check", "agents"]
 
-# `best` is the strongest model the account can reach.
-[harness.claude.judge]
-model = "best"
-effort = "xhigh"
-args = ["--tools", ""]
-
-# Codex. -m takes a model slug; the effort is a config override. --sandbox
-# workspace-write lets a session edit its worktree, and turning off the
-# shell tool keeps a generate session from running commands.
+# Codex. -m takes a model slug; the effort is a config override: low,
+# medium, high, xhigh, max or ultra, by model and client. GPT-6.2 Sol is
+# OpenAI's model for everyday coding; a Pro account may set repair to
+# gpt-6.2-astra.
 [harness.codex]
 model_flag = ["-m", "{model}"]
 effort_flag = ["-c", "model_reasoning_effort=\"{effort}\""]
 
 [harness.codex.generate]
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 effort = "medium"
-args = ["--sandbox", "workspace-write", "-c", "features.shell_tool=false"]
+brief = "lean"
+tools = ["files"]
 
 [harness.codex.repair]
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 effort = "high"
-args = ["--sandbox", "workspace-write"]
+brief = "lean"
+tools = ["files", "shell"]
 
-[harness.codex.judge]
-model = "gpt-6-astra"
-effort = "xhigh"
-args = ["--sandbox", "read-only", "-c", "features.shell_tool=false"]
-
-# OpenCode. Models are provider/model, so pick the provider you have
-# credentials for. OpenCode 2.x takes the effort as a variant in the same
-# argument, provider/model#variant, so `effort_flag` contains {model} and
-# replaces `model_flag` when a role sets an effort. The defaults use
-# OpenCode's free open-weight DeepSeek V4.1 Flash, which needs no paid
-# provider; for stronger sessions pick a model you can reach, such as
-# opencode/kimi-k3.1-pro or opencode/glm-5.3. Permissions are OpenCode's
-# own JSON, passed in OPENCODE_PERMISSION.
+# OpenCode, 2.4.3 or later: the probe fails an older one, and a run refuses
+# it. Models are provider/model; an effort is a variant name from the
+# model's catalog entry, sent as provider/model#variant, so `effort_flag`
+# contains {model} and replaces `model_flag` when a role sets an effort. The
+# defaults use an open-weights model, Amazon Ergo 1.0, through Amazon
+# Bedrock: OpenCode's amazon-bedrock provider uses the AWS default credential
+# chain, or a Bedrock API key in AWS_BEARER_TOKEN_BEDROCK. Ergo's reasoning
+# effort is fixed, so both roles leave `effort` empty. Any other model
+# OpenCode can reach works by its full selector, such as
+# moonshotai/kimi-k3.1-pro, zai/glm-5.3, minimax/MiniMax-M3 or
+# opencode/amazon-ergo-1.0; a small one, such as
+# opencode/deepseek-v4.1-flash-free, gets brief = "strict".
 [harness.opencode]
 model_flag = ["--model", "{model}"]
 effort_flag = ["--model", "{model}#{effort}"]
 
 [harness.opencode.generate]
-model = "opencode/deepseek-v4.1-flash-free"
-effort = "low"
-env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"deny","webfetch":"deny"}' }
+model = "amazon-bedrock/global.amazon.ergo-1.0"
+effort = ""
+brief = "lean"
+tools = ["files", "check"]
 
 [harness.opencode.repair]
-model = "opencode/deepseek-v4.1-flash-free"
-effort = "high"
-env = { OPENCODE_PERMISSION = '{"edit":"allow","bash":"allow","webfetch":"deny"}' }
-
-[harness.opencode.judge]
-model = "opencode/deepseek-v4.1-flash-free"
-effort = "max"
-env = { OPENCODE_PERMISSION = '{"edit":"deny","bash":"deny","webfetch":"deny"}' }
+model = "amazon-bedrock/global.amazon.ergo-1.0"
+effort = ""
+brief = "lean"
+tools = ["files", "check"]
 "#;
 
 #[cfg(test)]
@@ -653,8 +683,6 @@ mod tests {
         assert_eq!(s.mainline, "");
         assert_eq!(s.authoring.approval, "human");
         assert_eq!(s.run.workers, 20);
-        assert_eq!(s.run.session_timeout_minutes, 30);
-        assert_eq!(s.run.repair_attempts, 3);
         assert_eq!(s.run.repair_cycles, 5);
         assert_eq!(s.run.worktree_dir, "");
         assert_eq!(s.lint.readset_budget_bytes, 65536);
@@ -662,26 +690,65 @@ mod tests {
         // jobs = 0 is one per core
         let cores = std::thread::available_parallelism().unwrap().get();
         assert_eq!(s.run.jobs, cores);
-        assert!(DEFAULT_CONFIG.starts_with("schema = 2 "));
-        // the profiles parse, with the Claude Code defaults of the plan
+        assert!(DEFAULT_CONFIG.starts_with("schema = 3 "));
+        assert_eq!(s.run.stall_seconds, 300);
+        assert_eq!(s.run.check_seconds, 90);
+        // the profiles parse, with the shipped models, briefs and tools
+        use crate::harness::{Brief, Tool};
         let claude = config.profiles.get(Kind::Claude);
+        let generate = claude.tools(Role::Generate, true);
+        assert_eq!(generate, [Tool::Files, Tool::Check, Tool::Agents]);
+        assert_eq!(claude.role(Role::Generate).brief, Brief::Lean);
         assert_eq!(
-            claude.role_args(Role::Judge),
-            ["--model", "best", "--effort", "xhigh", "--tools", ""]
+            claude.role_args(Kind::Claude, Role::Generate, &generate),
+            [
+                "--model",
+                "opus",
+                "--effort",
+                "medium",
+                "--tools",
+                "Read,Write,Edit,Glob,Grep,Bash,Agent",
+                "--allowedTools",
+                "Read,Write,Edit,Glob,Grep,Bash(vitrify check *),Bash(vitrify note *),Agent",
+                "--permission-mode",
+                "dontAsk",
+                "--strict-mcp-config",
+            ]
         );
-        // OpenCode 2.x takes model and variant in one --model argument
+        assert_eq!(
+            claude.role_args(Kind::Claude, Role::Repair, &[])[..4],
+            ["--model", "opus", "--effort", "high"]
+        );
+        let codex = config.profiles.get(Kind::Codex);
+        let repair = codex.tools(Role::Repair, true);
+        assert_eq!(repair, [Tool::Files, Tool::Shell]);
+        assert_eq!(
+            codex.role_args(Kind::Codex, Role::Repair, &repair),
+            [
+                "-m",
+                "gpt-6.2-sol",
+                "-c",
+                "model_reasoning_effort=\"high\"",
+                "--sandbox",
+                "workspace-write",
+                "-c",
+                "features.shell_tool=true",
+            ]
+        );
+        // OpenCode's Ergo has a fixed effort: no variant
         let opencode = config.profiles.get(Kind::Opencode);
+        let tools = opencode.tools(Role::Generate, true);
+        assert_eq!(tools, [Tool::Files, Tool::Check]);
         assert_eq!(
-            opencode.role_args(Role::Generate),
-            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+            opencode.role_args(Kind::Opencode, Role::Generate, &tools),
+            ["--model", "amazon-bedrock/global.amazon.ergo-1.0"]
         );
+        let env = opencode.role_env(Kind::Opencode, Role::Generate, &tools);
+        assert_eq!(env.len(), 1);
+        assert_eq!(env[0].0, "OPENCODE_CONFIG_CONTENT");
         assert_eq!(
-            opencode.role_args(Role::Repair),
-            ["--model", "opencode/deepseek-v4.1-flash-free#high"]
-        );
-        assert_eq!(
-            opencode.role_args(Role::Judge),
-            ["--model", "opencode/deepseek-v4.1-flash-free#max"]
+            env[0].1,
+            r#"{"automations":false,"permissions":[{"action":"edit","resource":"*","effect":"allow"},{"action":"shell","resource":"*","effect":"deny"},{"action":"shell","resource":"vitrify check *","effect":"allow"},{"action":"shell","resource":"vitrify note *","effect":"allow"},{"action":"subagent","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"}]}"#
         );
         assert!(config.probe.is_empty());
     }
@@ -689,7 +756,7 @@ mod tests {
     #[test]
     fn a_repository_overrides_the_home_and_variables_override_both() {
         let d = dirs(
-            "schema = 2\nmainline = \"trunk\"\n[run]\nworkers = 6\njobs = 3\n",
+            "schema = 3\nmainline = \"trunk\"\n[run]\nworkers = 6\njobs = 3\n",
             Some("[run]\nworkers = 2\n[harness]\npreferred = \"codex\"\n"),
         );
         let config = load(&d.home, Some(&d.repo), &[]).unwrap();
@@ -716,7 +783,7 @@ mod tests {
 
     #[test]
     fn authoring_approval_resolves_home_repository_then_environment() {
-        let home = "schema = 2\n[authoring]\napproval = \"agent\"\n";
+        let home = "schema = 3\n[authoring]\napproval = \"agent\"\n";
         let d = dirs(home, None);
         assert_eq!(
             load(&d.home, None, &[])
@@ -750,7 +817,7 @@ mod tests {
 
     #[test]
     fn an_invalid_authoring_approval_names_its_key_and_file_or_variable() {
-        let d = dirs("schema = 2\n[authoring]\napproval = \"robot\"\n", None);
+        let d = dirs("schema = 3\n[authoring]\napproval = \"robot\"\n", None);
         let (code, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert_eq!(code, exit::REFUSED);
         assert!(msg.contains("config.toml"), "{msg}");
@@ -759,7 +826,7 @@ mod tests {
             "{msg}"
         );
 
-        let d = dirs("schema = 2\n", None);
+        let d = dirs("schema = 3\n", None);
         let (code, msg) = message(
             load(
                 &d.home,
@@ -778,7 +845,7 @@ mod tests {
 
     #[test]
     fn a_bad_value_names_its_file_or_variable() {
-        let d = dirs("schema = 2\n[run]\nworkers = 0\n", None);
+        let d = dirs("schema = 3\n[run]\nworkers = 0\n", None);
         let (code, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert_eq!(code, exit::REFUSED);
         assert!(
@@ -787,7 +854,7 @@ mod tests {
         );
         assert!(msg.contains("config.toml"), "{msg}");
 
-        let d = dirs("schema = 2\n", None);
+        let d = dirs("schema = 3\n", None);
         let (code, msg) =
             message(load(&d.home, None, &env(&[("VITRIFY_RUN_JOBS", "many")])).unwrap_err());
         assert_eq!(code, exit::REFUSED);
@@ -805,65 +872,66 @@ mod tests {
 
     #[test]
     fn unknown_settings_are_refused_by_name() {
-        let d = dirs("schema = 2\n[run]\nworker_cap = 4\n", None);
+        let d = dirs("schema = 3\n[run]\nworker_cap = 4\n", None);
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert!(msg.contains("`run.worker_cap` is not a setting"), "{msg}");
         assert!(msg.contains("workers, jobs"), "{msg}");
-        let d = dirs("schema = 2\n[authoring]\nsignoff = \"agent\"\n", None);
+        let d = dirs("schema = 3\n[authoring]\nsignoff = \"agent\"\n", None);
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert!(
             msg.contains("`authoring.signoff` is not a setting"),
             "{msg}"
         );
         assert!(msg.contains("approval"), "{msg}");
-        let d = dirs("schema = 2\n[harness.gemini]\nmodel_flag = []\n", None);
+        let d = dirs("schema = 3\n[harness.gemini]\nmodel_flag = []\n", None);
         let (_, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert!(msg.contains("`harness.gemini` is not a setting"), "{msg}");
     }
 
     #[test]
-    fn the_schema_must_be_2() {
-        for text in ["schema = 1\n", "schema = \"2\"\n", "[run]\nworkers = 1\n"] {
+    fn the_schema_must_be_3() {
+        for text in ["schema = 2\n", "schema = \"3\"\n", "[run]\nworkers = 1\n"] {
             let d = dirs(text, None);
             let (code, msg) = message(load(&d.home, None, &[]).unwrap_err());
             assert_eq!(code, exit::REFUSED, "{text}");
-            assert!(msg.contains("this vitrify reads schema = 2"), "{msg}");
+            assert!(msg.contains("this vitrify reads schema = 3"), "{msg}");
             assert!(
                 msg.ends_with("aside, then run vitrify init"),
                 "the fix moves the file aside, then inits: {msg}"
             );
         }
         // a repository's file may leave it out, and may not set another
-        let d = dirs("schema = 2\n", Some("[run]\nworkers = 1\n"));
+        let d = dirs("schema = 3\n", Some("[run]\nworkers = 1\n"));
         load(&d.home, Some(&d.repo), &[]).unwrap();
-        let d = dirs("schema = 2\n", Some("schema = 3\n"));
+        let d = dirs("schema = 3\n", Some("schema = 2\n"));
         let (code, msg) = message(load(&d.home, Some(&d.repo), &[]).unwrap_err());
         assert_eq!(code, exit::REFUSED);
-        assert!(msg.contains(".vitrify/config.toml has schema = 3"), "{msg}");
+        assert!(msg.contains(".vitrify/config.toml has schema = 2"), "{msg}");
+        assert!(msg.contains("set schema = 3 in"), "{msg}");
     }
 
     #[test]
     fn a_repository_may_not_carry_probe_tables() {
-        let d = dirs("schema = 2\n", Some("[probe.claude]\nfound = true\n"));
+        let d = dirs("schema = 3\n", Some("[probe.claude]\nfound = true\n"));
         let (code, msg) = message(load(&d.home, Some(&d.repo), &[]).unwrap_err());
         assert_eq!(code, exit::REFUSED);
         assert!(msg.contains("has [probe] tables"), "{msg}");
         assert!(msg.contains(".vitrify/config.toml"), "{msg}");
         // the home file carries them
-        let d = dirs("schema = 2\n[probe]\ngit = \"git version 2.50.1\"\n", None);
+        let d = dirs("schema = 3\n[probe]\ngit = \"git version 2.50.1\"\n", None);
         let config = load(&d.home, None, &[]).unwrap();
         assert_eq!(config.probe.git.as_deref(), Some("git version 2.50.1"));
     }
 
     #[test]
     fn a_file_that_does_not_parse_names_the_file_and_line() {
-        let d = dirs("schema = 2\n[run\nworkers = 1\n", None);
+        let d = dirs("schema = 3\n[run\nworkers = 1\n", None);
         let (code, msg) = message(load(&d.home, None, &[]).unwrap_err());
         assert_eq!(code, exit::REFUSED);
         assert!(msg.contains("config.toml does not parse: line 2"), "{msg}");
         assert!(msg.contains("→ fix line 2 of"), "{msg}");
         assert!(!msg.contains('\n'), "one line: {msg}");
-        let d = dirs("schema = 2\n", Some("mainline = \n"));
+        let d = dirs("schema = 3\n", Some("mainline = \n"));
         let (_, msg) = message(load(&d.home, Some(&d.repo), &[]).unwrap_err());
         assert!(
             msg.contains(".vitrify/config.toml does not parse: line 1"),
@@ -878,9 +946,11 @@ mod tests {
             Some("[harness.claude.generate]\nmodel = \"sonnet\"\n"),
         );
         let config = load(&d.home, Some(&d.repo), &[]).unwrap();
-        let generate = config.profiles.get(Kind::Claude).role_args(Role::Generate);
+        let claude = config.profiles.get(Kind::Claude);
+        let tools = claude.tools(Role::Generate, true);
+        let generate = claude.role_args(Kind::Claude, Role::Generate, &tools);
         assert_eq!(&generate[..4], ["--model", "sonnet", "--effort", "medium"]);
-        assert!(generate.contains(&"acceptEdits".to_string()));
+        assert!(generate.contains(&"dontAsk".to_string()));
     }
 
     #[test]

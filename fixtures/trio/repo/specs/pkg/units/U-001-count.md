@@ -16,11 +16,14 @@ consumes: [C-001]
 - **U-001.R3** — THE SYSTEM SHALL count every character of the text.
 - **U-001.R4** — WHEN the text is empty, THE SYSTEM SHALL return `Tally(0, 0, 0)`.
 
-## Implementation
+## Constraints
 
-- Create `pkg/tally/count.py` defining `Tally` and `count`, surface per C-001.
+- Import `typing` only: the package is standard library only (TDD §1.2).
+
+## Approach
+
+- `pkg/tally/count.py` defines `Tally` and `count`, surface per C-001.
 - `lines`: `text.count("\n")`, plus 1 when `text` and not `text.endswith("\n")` (R1).
-- Import `typing` only.
 - The pre-written `pkg/tests/test_count.py` checks this unit.
 
 ## Verification

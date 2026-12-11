@@ -45,8 +45,9 @@ fn parse_failed(err: &clap::Error) -> u8 {
 fn dispatch(cli: &Cli) -> anyhow::Result<u8> {
     // every command but `init` needs a machine `init` has set up, and reads
     // both settings files before anything else, so a file that does not
-    // parse stops every command alike
-    if !matches!(cli.cmd, Cmd::Init(_)) {
+    // parse stops every command alike; `check` and `note` serve a session
+    // through its run, and run during `init`'s probe too
+    if !matches!(cli.cmd, Cmd::Init(_) | Cmd::Check(_) | Cmd::Note(_)) {
         home::require_set_up(&home::dir()?)?;
         config::current()?;
     }
@@ -61,5 +62,10 @@ fn dispatch(cli: &Cli) -> anyhow::Result<u8> {
         Cmd::Stamp(args) => cmd::stamp::run(args),
         Cmd::Run(args) => cmd::run::run(args),
         Cmd::Status(args) => cmd::status::run(args),
+        Cmd::Repair(args) => cmd::repair::run(args),
+        Cmd::Edit(args) => cmd::edit::run(args),
+        Cmd::Land(args) => cmd::land::run(args),
+        Cmd::Check(args) => cmd::check::run(args),
+        Cmd::Note(args) => cmd::note::run(args),
     }
 }

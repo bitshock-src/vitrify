@@ -139,7 +139,7 @@ fn an_sdd_is_a_bundle_with_sdd_md_and_decisions_md() {
     );
     let sdd = fx.read("checkout-core/sdd.md");
     assert!(sdd.contains("sdd: checkout-core\n"));
-    assert!(sdd.contains("schema_version: 3.0\n"));
+    assert!(sdd.contains("schema_version: 4.0\n"));
     assert!(sdd.contains("scope_roots: [src/checkout-core/, tests/checkout-core/]"));
     assert!(sdd.contains("tdd: ../checkout-core.md\n"));
     assert!(!sdd.contains("{{"));
@@ -267,7 +267,7 @@ fn ids_are_never_reused_after_a_file_is_deleted_or_a_unit_is_recorded() {
     // a unit only state.json knows keeps its id
     fx.write(
         "calc/state.json",
-        "{\n  \"format\": 3,\n  \"units\": {\n    \"U-009\": {\n      \"blocked\": \"Q-001\"\n    }\n  }\n}\n",
+        "{\n  \"format\": 4,\n  \"units\": {\n    \"U-009\": {\n      \"blocked\": [\"Q-001\"]\n    }\n  }\n}\n",
     );
     let out = new_ok(&home, &fx.root, &["unit", "d"]);
     assert_eq!(out.stdout, "calc/units/U-010-d.md\n");
@@ -362,12 +362,12 @@ fn an_sdd_of_another_schema_version_takes_no_units() {
     let (home, fx) = with_calc();
     let sdd = fx
         .read("calc/sdd.md")
-        .replace("schema_version: 3.0", "schema_version: 2.2");
+        .replace("schema_version: 4.0", "schema_version: 2.2");
     fx.write("calc/sdd.md", &sdd);
     let out = new_refused(&home, &fx.root, &["unit", "u"]);
     assert!(
         out.last_error()
-            .starts_with("error: SDD `calc` has schema_version 2.2, not 3.0 → "),
+            .starts_with("error: SDD `calc` has schema_version 2.2, not 4.0 → "),
         "{}",
         out.stderr
     );

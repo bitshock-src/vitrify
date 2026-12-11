@@ -37,14 +37,15 @@ requirement leaves open, most consequential first, with options and a recommenda
 each answer into the TDD.
 
 **Answer** what you can. "I don't know yet" is a good answer: it becomes an open question in the
-TDD rather than a guess. Everything you leave to the agent here is decided by it; everything left
-open later is decided by each coding session separately.
+TDD rather than a guess. Everything you leave to the agent here is decided by it; anything left
+open later where units meet is guessed by each coding session separately.
 
 ### 3. The TDD
 
 The agent writes the TDD with `vitrify new tdd <slug>` and checks it against the readiness
-checklist of `vitrify schema tdd`. With the default `authoring.approval = "human"`, it sets
-`status: In Review` and hands it to you: its path, the decisions it makes and its open questions.
+criteria at the end of `vitrify schema tdd`. With the default `authoring.approval = "human"`, it
+sets `status: In Review` and hands it to you: its path, the decisions it makes and its open
+questions.
 
 **Review** it as a design. This is where your review matters most. Look for:
 
@@ -53,32 +54,52 @@ checklist of `vitrify schema tdd`. With the default `authoring.approval = "human
 - exact interfaces: module paths, names, types, error codes;
 - rejected alternatives with their reasons, so nobody reopens them later.
 
+Coding sessions are given the TDD's path, and read it for the reasons behind the rules the SDD
+states; the SDD cites it as `TDD §n`. So its reasons matter, not only its decisions.
+
 Ask for changes until it is right, then tell the agent it is approved. Only then does it set
 `status: Approved`. With `authoring.approval = "agent"` in `.vitrify/config.toml` or the home file,
-the agent instead sets `status: Approved` itself once every line of the readiness checklist passes
-except `status is Approved`; if any other line fails, it sharpens that line rather than approve.
+the agent instead sets `status: Approved` itself once the TDD meets every readiness criterion but
+the one on its status; when another is not met, it sharpens the TDD rather than approve it.
 The interview and design authority stay yours in either mode.
 [../human/write-a-tdd.md](../human/write-a-tdd.md) describes a good TDD section by section.
 
 ### 4. The SDD
 
-The agent derives the SDD from the Approved TDD with `vitrify new sdd <slug>`,
-`vitrify new contract <name> --sdd <slug>` and `vitrify new unit <name> --sdd <slug>`: scope roots, ownership of every file, a contract for every surface that crosses
-a unit boundary, the units, the commands, which tests are pre-written and which generated, and the
-SDD's `inputs` and `depends_on`. Choices the TDD left open become `D-###` decisions; things only
-you can decide become `Q-###` questions, which block just the units they touch.
+The agent derives the SDD, at schema 4.0, from the Approved TDD with `vitrify new sdd <slug>`,
+`vitrify new contract <name> --sdd <slug>` and `vitrify new unit <name> --sdd <slug>`: scope
+roots, ownership of every file, a contract for every surface that crosses a unit boundary, the
+units, the commands, which tests are pre-written and which generated, and the SDD's `inputs` and
+`depends_on`.
+
+The SDD is decided at its boundaries. Every choice that another unit, a pre-written test, a
+Verification row or you depend on is decided in the spec: choices the TDD left open become
+`D-###` decisions, and things only you can decide become `Q-###` questions, which block just the
+units they touch. Inside a unit, its coding session chooses, and reports the choices it made.
+Where the repository already has code, the Ground Rules may say "match the surrounding code"
+instead of fixing every convention in advance.
+
+A unit's Requirements and Verification rows bind its session. So do its Constraints, each with
+its reason: an exact surface no contract carries but something else relies on, or a prohibition.
+Its Approach, where it helps, is advice the session may depart from.
+
+Beside the four commands that judge every test pass, the SDD may set a `check` command: a fast
+check, such as a compiler's syntax check or a linter, that sessions run on their own unit's files
+through `vitrify check` before they report. It decides nothing; the test pass does.
 
 **Look at** the contracts first. They are what concurrent sessions share, so a vague contract
 becomes mismatched code. Each should name exact module paths, exported names, types and error
-codes. Then glance at the commands: they judge every run.
+codes. Then the units' Constraints, which their sessions obey, and the commands, which judge
+every run.
 
 **Decide** any `Q-###` the agent brings you, or leave it open; the rest of the SDD still builds.
 
 ### 5. Lint, plan, commit
 
-The agent runs `vitrify lint` until it prints `lint clean`, then `vitrify plan`, and commits the
-TDD, the SDD and any pre-written tests in one commit on your mainline branch. It shows you the
-plan:
+The agent runs `vitrify lint` until it prints `lint clean`, checks the SDD against the readiness
+criteria at the end of `vitrify schema sdd`, which hold what lint cannot decide, then runs
+`vitrify plan`, and commits the TDD, the SDD and any pre-written tests in one commit on your
+mainline branch. It shows you the plan:
 
 ```text
 $ vitrify plan
@@ -100,10 +121,11 @@ starts the run next ([build.md](build.md)); otherwise it says the spec is ready.
 ## What the agent never does
 
 - with `authoring.approval = "human"` (the default), set a TDD to Approved without your word;
-- with `authoring.approval = "agent"`, set a TDD to Approved before every readiness-checklist line
-  but `status is Approved` passes;
-- write code a unit owns, or edit a `state.json`;
-- leave a choice open outside an `OPEN(Q-###)` question;
+- with `authoring.approval = "agent"`, set a TDD to Approved before it meets every readiness
+  criterion but the one on its status;
+- commit code a unit owns with the spec, since the run generates it, or edit a `state.json`;
+- leave open, outside an `OPEN(Q-###)` question, a choice another unit, a test, a row or you
+  depend on;
 - run `vitrify init` or `vitrify probe`, or change your settings.
 
 If it does any of these, stop it and point it back to `vitrify brief`.

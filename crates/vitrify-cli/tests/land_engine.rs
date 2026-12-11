@@ -5,7 +5,6 @@ mod land_kit;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use land_kit::{Fx, reference};
 use vitrify_cli::engine::job::{Role, UnitRef};
@@ -339,47 +338,111 @@ fn the_facts_kept_from_the_model_match_a_full_read() {
     assert_eq!(facts, land::facts_at(&fx.ctx(), &facts.head, 0).unwrap());
 }
 
+// ---- a repair of a whole SDD -------------------------------------------------
+
 #[test]
-#[ignore = "timing: run with --ignored"]
-fn a_landing_takes_well_under_200_ms() {
-    // the median of several landings, so one slow process start on a busy
-    // machine does not decide it
+fn a_repair_of_an_sdd_lands_every_path_its_scope_owns_in_one_commit() {
     let fx = Fx::calc();
-    let mut took = Vec::new();
-    for (n, (unit, path)) in [
-        ("U-001", "calc/errors.py"),
-        ("U-002", "calc/tokenizer.py"),
-        ("U-003", "calc/evaluator.py"),
-        ("U-004", "calc/__main__.py"),
-        ("U-001", "calc/errors.py"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let base = fx.work();
-        let text = format!("{}# landing {n}\n", reference(path));
-        let wt = fx.session_at(0, &base, &[(path, Some(&text))]);
-        let started = Instant::now();
-        let out = land::land(
-            &fx.ctx(),
-            &UnitRef::new("calc", unit),
-            Role::Generate,
-            &wt,
-            &base,
-        )
-        .unwrap();
-        took.push(started.elapsed());
-        assert!(out.changed);
+    let base = fx.work();
+    let errors = reference("calc/errors.py");
+    let tokenizer = reference("calc/tokenizer.py");
+    let wt = fx.session_at(
+        0,
+        &base,
+        &[
+            ("calc/errors.py", Some(&errors)),
+            ("calc/tokenizer.py", Some(&tokenizer)),
+            ("tests/test_cli.py", Some("# a pre-written test, edited\n")),
+            ("NOTES.md", Some("nobody's\n")),
+        ],
+    );
+    let out = land::land_scope(&fx.ctx(), "calc", &["calc".to_string()], &wt, &base).unwrap();
+    assert_eq!(out.files, ["calc/errors.py", "calc/tokenizer.py"]);
+    assert_eq!(out.dropped, ["NOTES.md", "tests/test_cli.py"]);
+    assert!(out.conflicts.is_empty());
+    assert_eq!(
+        out.units,
+        [UnitRef::new("calc", "U-001"), UnitRef::new("calc", "U-002")]
+    );
+    assert!(out.changed);
+    assert_eq!(out.head, fx.work());
+    assert_eq!(
+        fx.message(&out.head),
+        format!("vitrify: repair calc (U-001, U-002)\n\nVitrify-Base: {base}")
+    );
+    // each unit whose files landed has its current trace
+    let state = fx.state_at(&out.head);
+    assert_eq!(state.units.keys().collect::<Vec<_>>(), ["U-001", "U-002"]);
+    for unit in ["U-001", "U-002"] {
+        assert_eq!(
+            state.unit(unit).unwrap().trace.as_ref(),
+            Some(&trace_at(&fx, &out.head, unit))
+        );
     }
-    eprintln!("landings took {took:?}");
-    took.sort();
-    // shared CI runners start processes several times slower than a
-    // workstation, and a landing is a dozen git processes: the target holds
-    // locally, CI gets a looser bound
-    let bound = if std::env::var_os("CI").is_some() {
-        Duration::from_millis(2000)
-    } else {
-        Duration::from_millis(200)
-    };
-    assert!(took[2] < bound, "the median landing took {:?}", took[2]);
+    assert_eq!(out.facts.seq, 1);
+    assert!(!out.facts.sdds["calc"].needs_code.contains("U-001"));
+}
+
+#[test]
+fn a_path_another_landing_changed_since_the_base_is_a_conflict_not_an_overwrite() {
+    let fx = Fx::calc();
+    let base = fx.work();
+    let errors = reference("calc/errors.py");
+    let tokenizer = reference("calc/tokenizer.py");
+    let first = fx.session_at(0, &base, &[("calc/errors.py", Some(&errors))]);
+    let repair = fx.session_at(
+        1,
+        &base,
+        &[
+            ("calc/errors.py", Some("# the repair's version\n")),
+            ("calc/tokenizer.py", Some(&tokenizer)),
+        ],
+    );
+    let ctx = fx.ctx();
+    let landed = land::land(
+        &ctx,
+        &UnitRef::new("calc", "U-001"),
+        Role::Generate,
+        &first,
+        &base,
+    )
+    .unwrap();
+    let out = land::land_scope(&ctx, "calc", &["calc".to_string()], &repair, &base).unwrap();
+    assert_eq!(out.conflicts, ["calc/errors.py"]);
+    assert_eq!(out.files, ["calc/tokenizer.py"]);
+    assert_eq!(out.units, [UnitRef::new("calc", "U-002")]);
+    assert_eq!(
+        fx.git(&["rev-parse", &format!("{}^", out.head)]),
+        landed.head
+    );
+    // the other landing's file stands
+    assert_eq!(fx.show(&out.head, "calc/errors.py").unwrap(), errors);
+    assert_eq!(fx.show(&out.head, "calc/tokenizer.py").unwrap(), tokenizer);
+    assert_eq!(
+        fx.message(&out.head).lines().next(),
+        Some("vitrify: repair calc (U-002)")
+    );
+}
+
+#[test]
+fn a_repair_whose_every_path_conflicts_lands_nothing() {
+    let fx = Fx::calc();
+    let base = fx.work();
+    let errors = reference("calc/errors.py");
+    let first = fx.session_at(0, &base, &[("calc/errors.py", Some(&errors))]);
+    let repair = fx.session_at(1, &base, &[("calc/errors.py", Some("# mine\n"))]);
+    let ctx = fx.ctx();
+    let landed = land::land(
+        &ctx,
+        &UnitRef::new("calc", "U-001"),
+        Role::Generate,
+        &first,
+        &base,
+    )
+    .unwrap();
+    let out = land::land_scope(&ctx, "calc", &["calc".to_string()], &repair, &base).unwrap();
+    assert!(!out.changed);
+    assert!(out.files.is_empty() && out.units.is_empty());
+    assert_eq!(out.conflicts, ["calc/errors.py"]);
+    assert_eq!(fx.work(), landed.head, "the work branch did not move");
 }

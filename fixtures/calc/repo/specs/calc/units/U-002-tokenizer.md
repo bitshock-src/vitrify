@@ -24,18 +24,21 @@ consumes: [C-001, C-002]
 - **U-002.R6** — WHEN the input is empty or contains only spaces and tabs, THE SYSTEM SHALL return
   an empty list.
 
-## Implementation
+## Constraints
 
-- Create `calc/tokenizer.py` exporting `Token` and `tokenize(text: str) -> list[Token]`, surface
-  per C-002.
-- `Token`: a `dataclasses.dataclass` with fields `kind: str`, `value`, `pos: int` (C-002 shape).
-- Algorithm (TDD §3.3): one forward scan with index `i`. Skip space and tab. On a digit, consume
-  the whole run and append `Token("NUM", int(run), start)`. On one of `+ - * /`, append
+- Import `CalcError` from `calc.errors` (C-001) and no other project module: a module imports
+  another unit's module only where a contract its unit consumes names it (Ground Rules).
+
+## Approach
+
+- `calc/tokenizer.py` exports `Token` and `tokenize(text: str) -> list[Token]`, surface per C-002;
+  a `dataclasses.dataclass` with fields `kind: str`, `value`, `pos: int` fits the C-002 shape.
+- One forward scan with index `i` (TDD §3.3). Skip space and tab. On a digit, consume the whole
+  run and append `Token("NUM", int(run), start)`. On one of `+ - * /`, append
   `Token("OP", ch, i)`. On `(` or `)`, append `Token("LPAREN" | "RPAREN", ch, i)`. On anything
   else, raise `CalcError("TOKEN_INVALID", <message>, i)` at once (R5), with the character's
   `repr()` in the message.
-- Import `CalcError` from `calc.errors` (C-001); no other project import. Tokens are in input
-  order (C-002).
+- Tokens are in input order (C-002).
 - The pre-written `tests/test_tokenizer.py` checks this unit.
 
 ## Verification

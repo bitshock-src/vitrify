@@ -3,15 +3,20 @@
 //!
 //! - **Role profiles** are the `[harness.<name>]` tables of the settings
 //!   files: the CLI's spellings of its model and effort flags, and per role
-//!   (`generate`, `repair`, `judge`) a model, an effort, more argv and
-//!   variables.
+//!   (`generate`, `repair`) a model, an effort, a brief variant
+//!   (`lean` or `strict`), the abstract tools the role has (`files`,
+//!   `check`, `shell`, `agents`), more argv and variables. vitrify builds
+//!   each harness's own permission flags from the tools ([`tool_flags`]), so
+//!   it knows what a session may do and can tell it; `args` may not spell
+//!   them.
 //! - **The probe record** is the home file's `[probe]` tables: what
 //!   `vitrify init` and `vitrify probe` found. Only recorded spellings are
 //!   ever run.
 //! - **For the run**: [`select`] takes the harness, [`Selected::command`]
 //!   describes a session's process (the run spawns it), and [`parse_stream`]
 //!   reads a harness's streamed output back into the final assistant text,
-//!   the cost and the shell commands the session ran.
+//!   the cost, the commands the session ran (checks through `vitrify check`
+//!   and `vitrify note`, and any other) and the calls the harness refused.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -58,30 +63,28 @@ impl Kind {
                 "--verbose",
             ],
             Kind::Codex => &["codex", "exec", "--json", "--skip-git-repo-check"],
-            Kind::Opencode => &["opencode", "run", "--format", "json"],
+            Kind::Opencode => &["opencode", "run", "--standalone", "--format", "json"],
         }
     }
 }
 
-/// What a session or call is for; each has its own profile.
+/// What a session is for; each has its own profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Role {
-    /// A unit's first session: reads and writes files, no shell.
+    /// A unit's first session: writes its code and tests, and checks them.
     Generate,
-    /// A repair session: reads and writes files, and a shell to check its fix.
+    /// A repair session: reads a whole failure, fixes the code it may
+    /// change, and checks its fix.
     Repair,
-    /// Failures no path explains: nothing but the prompt.
-    Judge,
 }
 
 impl Role {
-    pub const ALL: [Role; 3] = [Role::Generate, Role::Repair, Role::Judge];
+    pub const ALL: [Role; 2] = [Role::Generate, Role::Repair];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Generate => "generate",
             Role::Repair => "repair",
-            Role::Judge => "judge",
         }
     }
 }
@@ -105,6 +108,218 @@ impl Prompt {
     }
 }
 
+/// An abstract tool a role may have; [`tool_flags`] spells it for each
+/// harness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tool {
+    /// Read, write, edit and search files.
+    Files,
+    /// A shell that runs only `vitrify check` and `vitrify note`.
+    Check,
+    /// A shell that runs any command.
+    Shell,
+    /// Subagents.
+    Agents,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 4] = [Tool::Files, Tool::Check, Tool::Shell, Tool::Agents];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tool::Files => "files",
+            Tool::Check => "check",
+            Tool::Shell => "shell",
+            Tool::Agents => "agents",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Tool> {
+        Tool::ALL.into_iter().find(|t| t.as_str() == name)
+    }
+}
+
+/// The brief variant a role's sessions get: `lean` for frontier models,
+/// which do best with the reasons and room to decide; `strict` for small
+/// ones, which need more structure.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Brief {
+    #[default]
+    Lean,
+    Strict,
+}
+
+impl Brief {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Brief::Lean => "lean",
+            Brief::Strict => "strict",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Brief> {
+        [Brief::Lean, Brief::Strict]
+            .into_iter()
+            .find(|b| b.as_str() == name)
+    }
+}
+
+/// The argv flags vitrify owns: a role's `tools` spell them, so a profile's
+/// `args` may not.
+const TOOL_FLAGS: [&str; 9] = [
+    "--tools",
+    "--allowedTools",
+    "--allowed-tools",
+    "--disallowedTools",
+    "--disallowed-tools",
+    "--permission-mode",
+    "--dangerously-skip-permissions",
+    "--strict-mcp-config",
+    "--sandbox",
+];
+
+/// Whether an argument of a profile's `args` spells a tool flag.
+fn is_tool_flag(arg: &str) -> bool {
+    let name = arg.split_once('=').map_or(arg, |(n, _)| n);
+    TOOL_FLAGS.contains(&name) || arg.contains("features.shell_tool")
+}
+
+/// Claude Code's built-in file tools.
+const CLAUDE_FILES: [&str; 5] = ["Read", "Write", "Edit", "Glob", "Grep"];
+/// The commands the `check` tool allows, as shell prefixes.
+pub const CHECK_PREFIXES: [&str; 2] = ["vitrify check", "vitrify note"];
+
+/// The argv and variables a harness needs for a role with `tools`:
+///
+/// | Tool | Claude Code | Codex | OpenCode |
+/// |---|---|---|---|
+/// | `files` | `Read,Write,Edit,Glob,Grep` in `--tools` and `--allowedTools` | `--sandbox workspace-write` (else `read-only`) | `edit` `*` `allow` (else `deny`) |
+/// | `check` | `Bash` in `--tools`; `Bash(vitrify check *)` and `Bash(vitrify note *)` in `--allowedTools` | refused at load | `shell` `*` `deny`, then `shell` `vitrify check *` and `vitrify note *` `allow` |
+/// | `shell` | `Bash` in `--tools` and `--allowedTools` | `features.shell_tool=true` (else `false`) | `shell` `*` `allow` (else `deny`) |
+/// | `agents` | `Agent` in `--tools` and `--allowedTools` | refused at load | `subagent` `*` `allow` (else `deny`) |
+///
+/// Every Claude Code role also runs with `--permission-mode dontAsk`, which
+/// refuses whatever the allow list does not name, and without the user's
+/// MCP servers (`--strict-mcp-config`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`).
+/// OpenCode reads its rules, `permissions` as (action, resource, effect),
+/// from `OPENCODE_CONFIG_CONTENT`, with `--standalone`; it never fetches the
+/// web, and runs with its automations off.
+pub fn tool_flags(kind: Kind, tools: &[Tool]) -> (Vec<String>, Vec<(String, String)>) {
+    let has = |t: Tool| tools.contains(&t);
+    let strings = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    match kind {
+        Kind::Claude => {
+            let mut builtin: Vec<String> = Vec::new();
+            let mut allowed: Vec<String> = Vec::new();
+            if has(Tool::Files) {
+                builtin.extend(strings(&CLAUDE_FILES));
+                allowed.extend(strings(&CLAUDE_FILES));
+            }
+            if has(Tool::Shell) || has(Tool::Check) {
+                builtin.push("Bash".into());
+            }
+            if has(Tool::Shell) {
+                allowed.push("Bash".into());
+            } else if has(Tool::Check) {
+                allowed.extend(CHECK_PREFIXES.iter().map(|p| format!("Bash({p} *)")));
+            }
+            if has(Tool::Agents) {
+                builtin.push("Agent".into());
+                allowed.push("Agent".into());
+            }
+            let mut args = vec!["--tools".to_string(), builtin.join(",")];
+            if !allowed.is_empty() {
+                args.extend(["--allowedTools".to_string(), allowed.join(",")]);
+            }
+            args.extend(strings(&[
+                "--permission-mode",
+                "dontAsk",
+                "--strict-mcp-config",
+            ]));
+            (
+                args,
+                vec![(
+                    "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
+                    "false".to_string(),
+                )],
+            )
+        }
+        Kind::Codex => {
+            let sandbox = if has(Tool::Files) {
+                "workspace-write"
+            } else {
+                "read-only"
+            };
+            let shell = if has(Tool::Shell) { "true" } else { "false" };
+            (
+                vec![
+                    "--sandbox".into(),
+                    sandbox.into(),
+                    "-c".into(),
+                    format!("features.shell_tool={shell}"),
+                ],
+                Vec::new(),
+            )
+        }
+        Kind::Opencode => {
+            let effect = |yes: bool| if yes { "allow" } else { "deny" };
+            // (action, resource, effect); OpenCode lets the last rule that
+            // matches decide
+            let mut rules: Vec<(&str, String, &str)> =
+                vec![("edit", "*".to_string(), effect(has(Tool::Files)))];
+            if has(Tool::Shell) {
+                rules.push(("shell", "*".to_string(), "allow"));
+            } else {
+                // the catch-all comes first: after the prefixes it would
+                // refuse them too, and hide the shell tool from the model
+                rules.push(("shell", "*".to_string(), "deny"));
+                if has(Tool::Check) {
+                    // a pattern ending in ` *` also matches the bare command
+                    rules.extend(
+                        CHECK_PREFIXES
+                            .iter()
+                            .map(|p| ("shell", format!("{p} *"), "allow")),
+                    );
+                }
+            }
+            rules.push(("subagent", "*".to_string(), effect(has(Tool::Agents))));
+            rules.push(("webfetch", "*".to_string(), "deny"));
+            let rules: Vec<String> = rules
+                .iter()
+                .map(|(action, resource, effect)| {
+                    format!(
+                        "{{\"action\":\"{action}\",\"resource\":\"{resource}\",\"effect\":\"{effect}\"}}"
+                    )
+                })
+                .collect();
+            // `"automations": false`: a session is offered no tool that
+            // schedules work to run after it
+            let content = format!(
+                "{{\"automations\":false,\"permissions\":[{}]}}",
+                rules.join(",")
+            );
+            (
+                Vec::new(),
+                vec![("OPENCODE_CONFIG_CONTENT".to_string(), content)],
+            )
+        }
+    }
+}
+
+/// `files, check` as a person reads a tool list; `(no tools)` when empty.
+pub fn shown_tools(tools: &[Tool]) -> String {
+    if tools.is_empty() {
+        "(no tools)".to_string()
+    } else {
+        tools
+            .iter()
+            .map(|t| t.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
 // ---------------------------------------------------------------- profiles
 
 /// One role's settings for one harness.
@@ -114,7 +329,12 @@ pub struct RoleProfile {
     pub model: String,
     /// Empty leaves out the effort flag.
     pub effort: String,
-    /// More argv, after the model and effort flags, as written.
+    /// The brief variant its sessions get.
+    pub brief: Brief,
+    /// The tools it has, in the order written; empty is a role with no
+    /// tools.
+    pub tools: Vec<Tool>,
+    /// More argv, after the model, effort and tool flags, as written.
     pub args: Vec<String>,
     /// Variables set for the role's sessions.
     pub env: BTreeMap<String, String>,
@@ -132,7 +352,6 @@ pub struct HarnessProfile {
     pub effort_flag: Vec<String>,
     pub generate: RoleProfile,
     pub repair: RoleProfile,
-    pub judge: RoleProfile,
 }
 
 impl HarnessProfile {
@@ -140,7 +359,6 @@ impl HarnessProfile {
         match role {
             Role::Generate => &self.generate,
             Role::Repair => &self.repair,
-            Role::Judge => &self.judge,
         }
     }
 
@@ -148,16 +366,42 @@ impl HarnessProfile {
         match role {
             Role::Generate => &mut self.generate,
             Role::Repair => &mut self.repair,
-            Role::Judge => &mut self.judge,
         }
     }
 
+    /// The tools a role runs with: its `tools`, less `check` unless
+    /// `check` (the probe recorded the role's check tool as working).
+    pub fn tools(&self, role: Role, check: bool) -> Vec<Tool> {
+        self.role(role)
+            .tools
+            .iter()
+            .copied()
+            .filter(|t| *t != Tool::Check || check)
+            .collect()
+    }
+
     /// The argv a role adds after the recorded headless spelling: the
-    /// model flag, the effort flag, then its `args`. An effort flag that
-    /// contains `{model}` carries both (OpenCode's
-    /// `--model provider/model#variant`), so it replaces the model flag
-    /// when the role sets an effort.
-    pub fn role_args(&self, role: Role) -> Vec<String> {
+    /// model flag, the effort flag, the flags of `tools` on `kind`
+    /// ([`tool_flags`]), then its `args`. An effort flag that contains
+    /// `{model}` carries both (OpenCode's `--model provider/model#variant`),
+    /// so it replaces the model flag when the role sets an effort.
+    pub fn role_args(&self, kind: Kind, role: Role, tools: &[Tool]) -> Vec<String> {
+        let mut out = self.model_args(role);
+        out.extend(tool_flags(kind, tools).0);
+        out.extend(self.role(role).args.iter().cloned());
+        out
+    }
+
+    /// The variables a role's sessions get: its `env`, then those `tools`
+    /// need on `kind`, which win.
+    pub fn role_env(&self, kind: Kind, role: Role, tools: &[Tool]) -> Vec<(String, String)> {
+        let mut env: BTreeMap<String, String> = self.role(role).env.clone();
+        env.extend(tool_flags(kind, tools).1);
+        env.into_iter().collect()
+    }
+
+    /// The model and effort flags of a role.
+    pub fn model_args(&self, role: Role) -> Vec<String> {
         let r = self.role(role);
         let fill = |flag: &[String]| -> Vec<String> {
             flag.iter()
@@ -176,41 +420,47 @@ impl HarnessProfile {
         if !r.effort.is_empty() {
             out.extend(fill(&self.effort_flag));
         }
-        out.extend(r.args.iter().cloned());
         out
     }
 }
 
-/// The major version of an `--version` line such as `opencode 2.4.6`.
-fn major_version(version: &str) -> Option<u64> {
+/// The oldest OpenCode vitrify runs. 2.4.3 is the first whose `opencode
+/// run` works in the directory it starts in: older ones take an inherited
+/// `PWD`, so a session would work in the directory vitrify was started in
+/// rather than its own worktree. 2.4.0 added the `automations` key.
+pub const OPENCODE_MIN: (u64, u64, u64) = (2, 4, 3);
+
+/// `major.minor.patch` from an `--version` line such as `opencode 2.4.6`:
+/// its first word of that shape, less a leading `v` and any pre-release or
+/// build suffix.
+pub fn semver(version: &str) -> Option<(u64, u64, u64)> {
     version.split_whitespace().find_map(|word| {
-        let mut parts = word.trim_start_matches('v').split('.');
-        let major = parts.next()?.parse::<u64>().ok()?;
-        parts.next()?.parse::<u64>().ok()?;
-        Some(major)
+        let core = word.trim_start_matches('v').split(['-', '+']).next()?;
+        let mut parts = core.split('.');
+        let v = (
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+            parts.next()?.parse().ok()?,
+        );
+        parts.next().is_none().then_some(v)
     })
 }
 
-impl HarnessProfile {
-    /// OpenCode 2.x takes the variant in `--model provider/model#variant`;
-    /// 1.x takes `--variant <effort>`. Adapt the two shipped spellings so a
-    /// profile written for either runs on the installed CLI; a custom
-    /// spelling is left alone.
-    pub fn adapt_opencode(&mut self, version: Option<&str>) {
-        let Some(major) = version.and_then(major_version) else {
-            return;
-        };
-        let is = |spelling: &[&str]| {
-            self.effort_flag.len() == spelling.len()
-                && self.effort_flag.iter().zip(spelling).all(|(a, b)| a == b)
-        };
-        let legacy = ["--variant", "{effort}"];
-        let combined = ["--model", "{model}#{effort}"];
-        if major >= 2 && is(&legacy) {
-            self.effort_flag = combined.iter().map(|s| s.to_string()).collect();
-        } else if major < 2 && is(&combined) {
-            self.effort_flag = legacy.iter().map(|s| s.to_string()).collect();
-        }
+/// Why vitrify will not run the OpenCode whose `--version` printed
+/// `version`: older than [`OPENCODE_MIN`], or no version in it. `None` for
+/// one it runs.
+pub fn opencode_unsupported(version: Option<&str>) -> Option<String> {
+    let (a, b, c) = OPENCODE_MIN;
+    let text = version.unwrap_or("").trim();
+    match semver(text) {
+        Some(v) if v >= OPENCODE_MIN => None,
+        Some(_) => Some(format!(
+            "opencode {} is older than {a}.{b}.{c}, the oldest OpenCode vitrify runs",
+            text.trim_start_matches("opencode ")
+        )),
+        None => Some(format!(
+            "`opencode --version` printed `{text}`, which names no version; vitrify runs OpenCode {a}.{b}.{c} or later"
+        )),
     }
 }
 
@@ -291,13 +541,29 @@ fn parse_harnesses(harness: &toml::Table, label: &str, whole: bool) -> anyhow::R
         for (hk, hv) in table {
             let path = format!("{key}.{hk}");
             match hk.as_str() {
-                "model_flag" => hp.model_flag = strings(hv, &path)?,
-                "effort_flag" => hp.effort_flag = strings(hv, &path)?,
+                "model_flag" | "effort_flag" => {
+                    let flag = strings(hv, &path)?;
+                    if kind == Kind::Opencode && flag.iter().any(|a| a == "--variant") {
+                        return Err(exit::refuse(
+                            format!(
+                                "{label}: `{path}` spells `--variant`, a flag OpenCode does not have: it takes the variant in the model, as `provider/model#variant`"
+                            ),
+                            format!(
+                                "set `{key}.effort_flag = [\"--model\", \"{{model}}#{{effort}}\"]` and `{key}.model_flag = [\"--model\", \"{{model}}\"]` in {label}"
+                            ),
+                        ));
+                    }
+                    if hk == "model_flag" {
+                        hp.model_flag = flag;
+                    } else {
+                        hp.effort_flag = flag;
+                    }
+                }
                 _ => {
                     let Some(role) = Role::ALL.into_iter().find(|r| r.as_str() == hk) else {
                         return Err(bad(
                             &path,
-                            "is not a known key (model_flag, effort_flag, generate, repair, judge)",
+                            "is not a known key (model_flag, effort_flag, generate, repair)",
                         ));
                     };
                     let rt = hv.as_table().ok_or_else(|| bad(&path, "must be a table"))?;
@@ -312,7 +578,40 @@ fn parse_harnesses(harness: &toml::Table, label: &str, whole: bool) -> anyhow::R
                         match rk.as_str() {
                             "model" => rp.model = text()?,
                             "effort" => rp.effort = text()?,
-                            "args" => rp.args = strings(rv, &p)?,
+                            "brief" => {
+                                let name = text()?;
+                                rp.brief = Brief::from_name(&name)
+                                    .ok_or_else(|| bad(&p, "must be \"lean\" or \"strict\""))?;
+                            }
+                            "tools" => {
+                                rp.tools = Vec::new();
+                                for name in strings(rv, &p)? {
+                                    let tool = Tool::from_name(&name).ok_or_else(|| {
+                                        bad(
+                                            &p,
+                                            &format!(
+                                                "lists `{name}`, which is not a tool (files, check, shell, agents)"
+                                            ),
+                                        )
+                                    })?;
+                                    if !rp.tools.contains(&tool) {
+                                        rp.tools.push(tool);
+                                    }
+                                }
+                            }
+                            "args" => {
+                                rp.args = strings(rv, &p)?;
+                                if let Some(flag) = rp.args.iter().find(|a| is_tool_flag(a)) {
+                                    return Err(exit::refuse(
+                                        format!(
+                                            "{label}: `{p}` spells the tool flag `{flag}`, which vitrify builds from the role's `tools`"
+                                        ),
+                                        format!(
+                                            "remove `{flag}` from `{p}`, and list the role's tools in `{path}.tools` (files, check, shell, agents)"
+                                        ),
+                                    ));
+                                }
+                            }
                             "env" => {
                                 let t = rv
                                     .as_table()
@@ -321,17 +620,52 @@ fn parse_harnesses(harness: &toml::Table, label: &str, whole: bool) -> anyhow::R
                                     let ev = ev.as_str().ok_or_else(|| {
                                         bad(&format!("{p}.{ek}"), "must be a string")
                                     })?;
+                                    if ek == "OPENCODE_PERMISSION" {
+                                        return Err(exit::refuse(
+                                            format!(
+                                                "{label}: `{p}.{ek}` is never read by OpenCode, so its rules do not hold"
+                                            ),
+                                            format!(
+                                                "remove it, and list the role's tools in `{path}.tools` (files, check, shell, agents): vitrify passes them where OpenCode reads them"
+                                            ),
+                                        ));
+                                    }
                                     rp.env.insert(ek.clone(), ev.to_string());
                                 }
                             }
                             _ => {
                                 return Err(bad(
                                     &p,
-                                    "is not a known key (model, effort, args, env)",
+                                    "is not a known key (model, effort, brief, tools, args, env)",
                                 ));
                             }
                         }
                     }
+                }
+            }
+        }
+        for role in Role::ALL {
+            let r = hp.role(role);
+            for tool in [Tool::Check, Tool::Agents] {
+                if kind == Kind::Codex && r.tools.contains(&tool) {
+                    let why = match tool {
+                        Tool::Check => {
+                            "Codex's rules govern commands outside its sandbox, not inside it, so a shell confined to `vitrify check` cannot be enforced"
+                        }
+                        _ => "Codex has no subagents",
+                    };
+                    return Err(exit::refuse(
+                        format!(
+                            "{label}: `{key}.{}.tools` lists `{}`: {why}",
+                            role.as_str(),
+                            tool.as_str()
+                        ),
+                        format!(
+                            "remove `{}` from `{key}.{}.tools`",
+                            tool.as_str(),
+                            role.as_str()
+                        ),
+                    ));
                 }
             }
         }
@@ -410,14 +744,17 @@ pub struct HarnessRecord {
     pub generate: Option<RoleRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repair: Option<RoleRecord>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub judge: Option<RoleRecord>,
 }
 
 /// Whether one role ran with its flags, and why not.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoleRecord {
     pub works: bool,
+    /// For a role whose tools include `check`: whether its check tool ran
+    /// `vitrify check` and refused anything else. A run gives the check
+    /// tool only to a role recorded with `check = true`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
 }
@@ -475,7 +812,6 @@ impl HarnessRecord {
         match role {
             Role::Generate => self.generate.as_ref(),
             Role::Repair => self.repair.as_ref(),
-            Role::Judge => self.judge.as_ref(),
         }
     }
 
@@ -483,12 +819,12 @@ impl HarnessRecord {
         let slot = match role {
             Role::Generate => &mut self.generate,
             Role::Repair => &mut self.repair,
-            Role::Judge => &mut self.judge,
         };
         *slot = Some(record);
     }
 
-    /// Working: found, its headless spelling recorded, and every role ran.
+    /// Working: found, its headless spelling recorded, and both roles,
+    /// generate and repair, ran.
     pub fn works(&self) -> bool {
         self.found
             && self.headless.as_ref().is_some_and(|h| !h.is_empty())
@@ -510,6 +846,8 @@ pub struct Selected {
     pub headless: Vec<String>,
     pub prompt: Prompt,
     pub profile: HarnessProfile,
+    /// The roles the probe recorded with a working check tool.
+    pub check: Vec<Role>,
 }
 
 /// Takes the harness from the probe record: `harness.preferred`, else the
@@ -553,15 +891,22 @@ pub fn select(
             "vitrify probe",
         ));
     };
-    let mut profile = profiles.get(kind);
-    if kind == Kind::Opencode {
-        profile.adapt_opencode(h.version.as_deref());
+    if kind == Kind::Opencode
+        && let Some(why) = opencode_unsupported(h.version.as_deref())
+    {
+        return Err(exit::refuse(why, "opencode upgrade, then vitrify probe"));
     }
+    let profile = profiles.get(kind);
+    let check = Role::ALL
+        .into_iter()
+        .filter(|r| h.role(*r).and_then(|rr| rr.check) == Some(true))
+        .collect();
     Ok(Selected {
         kind,
         headless,
         prompt,
         profile,
+        check,
     })
 }
 
@@ -579,17 +924,30 @@ pub struct SessionCommand {
 }
 
 impl Selected {
+    /// The tools a `role` session runs with: its profile's, less `check`
+    /// when the probe did not record the role's check tool as working.
+    pub fn tools(&self, role: Role) -> Vec<Tool> {
+        self.profile.tools(role, self.check.contains(&role))
+    }
+
+    /// The brief variant a `role` session gets.
+    pub fn brief(&self, role: Role) -> Brief {
+        self.profile.role(role).brief
+    }
+
     /// The process for one `role` session over `prompt`, run in `cwd`: the
-    /// recorded headless spelling, the role's argv, and the prompt on
-    /// stdin or as the last argument, as the probe recorded.
+    /// recorded headless spelling, the role's argv with its tools' flags,
+    /// and the prompt on stdin or as the last argument, as the probe
+    /// recorded.
     pub fn command(&self, role: Role, prompt: &str, cwd: &Path) -> SessionCommand {
+        let tools = self.tools(role);
         let mut argv = self.headless.iter();
         let program = argv
             .next()
             .cloned()
             .unwrap_or_else(|| self.kind.name().to_string());
         let mut args: Vec<String> = argv.cloned().collect();
-        args.extend(self.profile.role_args(role));
+        args.extend(self.profile.role_args(self.kind, role, &tools));
         let stdin = match self.prompt {
             Prompt::Stdin => Some(prompt.to_string()),
             Prompt::Argument => {
@@ -600,15 +958,87 @@ impl Selected {
         SessionCommand {
             program,
             args,
-            env: self
-                .profile
-                .role(role)
-                .env
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            env: self.profile.role_env(self.kind, role, &tools),
             stdin,
             cwd: cwd.to_path_buf(),
+        }
+    }
+}
+
+/// The kind of error a failed harness call reports at its stream's end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorKind {
+    /// Not signed in, or credentials refused.
+    Auth,
+    /// The provider's rate limit.
+    RateLimit,
+    /// The provider is overloaded.
+    Overloaded,
+    Other,
+}
+
+impl ErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorKind::Auth => "auth",
+            ErrorKind::RateLimit => "rate-limit",
+            ErrorKind::Overloaded => "overloaded",
+            ErrorKind::Other => "other",
+        }
+    }
+
+    /// A kind that passes by itself: the session is queued again after a
+    /// back-off, and it counts as no attempt.
+    pub fn is_transient(self) -> bool {
+        matches!(self, ErrorKind::RateLimit | ErrorKind::Overloaded)
+    }
+
+    /// The kind an HTTP status names, when it names one.
+    pub fn of_status(status: u64) -> Option<ErrorKind> {
+        match status {
+            401 | 403 => Some(ErrorKind::Auth),
+            429 => Some(ErrorKind::RateLimit),
+            502..=504 | 529 => Some(ErrorKind::Overloaded),
+            _ => None,
+        }
+    }
+
+    /// The kind an error message names; `None` when it names none of the
+    /// three.
+    pub fn of_text(text: &str) -> Option<ErrorKind> {
+        let t = text.to_ascii_lowercase();
+        let any = |words: &[&str]| words.iter().any(|w| t.contains(w));
+        if any(&[
+            "rate limit",
+            "rate_limit",
+            "rate-limit",
+            "too many requests",
+            " 429",
+        ]) {
+            Some(ErrorKind::RateLimit)
+        } else if any(&[
+            "overloaded",
+            " 529",
+            " 503",
+            "capacity",
+            "temporarily unavailable",
+        ]) {
+            Some(ErrorKind::Overloaded)
+        } else if any(&[
+            "not signed in",
+            "unauthorized",
+            "authentication",
+            "invalid api key",
+            "credentials",
+            " 401",
+            " 403",
+            "log in",
+            "login",
+        ]) {
+            Some(ErrorKind::Auth)
+        } else {
+            None
         }
     }
 }
@@ -620,8 +1050,56 @@ pub struct Transcript {
     pub text: String,
     /// The cost the harness reported, in US dollars; `None` when it reports none.
     pub cost_usd: Option<f64>,
-    /// The shell commands the session ran, from the tool calls its log records.
-    pub shell_commands: Vec<String>,
+    /// The calls of `vitrify check` and `vitrify note` that ran.
+    pub checks: Vec<String>,
+    /// Every other shell command that ran.
+    pub other: Vec<String>,
+    /// The shell commands the harness refused to run.
+    pub refused: Vec<String>,
+    /// The MCP servers the session started with, by name, where the
+    /// harness says (Claude Code's `init` event).
+    pub mcp_servers: Vec<String>,
+    /// The error the stream ended with, when it ended with one.
+    pub error: Option<ErrorKind>,
+}
+
+impl Transcript {
+    /// Every shell command that ran, checks first.
+    pub fn commands(&self) -> Vec<String> {
+        self.checks.iter().chain(&self.other).cloned().collect()
+    }
+
+    /// Records a shell command that ran, as a check or another command.
+    fn ran(&mut self, command: String) {
+        if is_check(&command) {
+            self.checks.push(command);
+        } else {
+            self.other.push(command);
+        }
+    }
+}
+
+/// Whether a command is a call of `vitrify check` or `vitrify note`, also
+/// when a harness wraps it in `bash -lc '…'`.
+pub fn is_check(command: &str) -> bool {
+    let mut c = command.trim();
+    for wrapper in [
+        "bash -lc ",
+        "bash -c ",
+        "sh -c ",
+        "/bin/bash -lc ",
+        "/bin/sh -c ",
+    ] {
+        if let Some(rest) = c.strip_prefix(wrapper) {
+            c = rest
+                .trim()
+                .trim_matches(|ch| ch == '\'' || ch == '"')
+                .trim();
+        }
+    }
+    CHECK_PREFIXES
+        .iter()
+        .any(|p| c == *p || c.strip_prefix(p).is_some_and(|r| r.starts_with(' ')))
 }
 
 /// Reads a harness's streamed output (one JSON event per line, as its
@@ -653,13 +1131,31 @@ fn str_at<'a>(v: &'a serde_json::Value, pointer: &str) -> Option<&'a str> {
     v.pointer(pointer).and_then(|x| x.as_str())
 }
 
-/// Claude Code `stream-json`: `assistant` events carry text and `tool_use`
-/// blocks (`Bash` with `input.command`); the closing `result` event carries
-/// the final text and `total_cost_usd`.
+/// Claude Code `stream-json`: the `init` event lists the MCP servers;
+/// `assistant` events carry text and `tool_use` blocks (`Bash` with
+/// `input.command`); a `system` event of subtype `permission_denied` names
+/// the `tool_use_id` of a call it refused, which then did not run; the
+/// closing `result` event carries the final text and `total_cost_usd`.
 fn claude_events(events: &[serde_json::Value], t: &mut Transcript) {
     let mut result = None;
+    let refused: std::collections::BTreeSet<&str> = events
+        .iter()
+        .filter(|v| {
+            str_at(v, "/type") == Some("system")
+                && str_at(v, "/subtype") == Some("permission_denied")
+        })
+        .filter_map(|v| str_at(v, "/tool_use_id"))
+        .collect();
     for v in events {
         match str_at(v, "/type") {
+            Some("system") if str_at(v, "/subtype") == Some("init") => {
+                let servers = v.get("mcp_servers").and_then(|m| m.as_array());
+                t.mcp_servers = servers
+                    .into_iter()
+                    .flatten()
+                    .map(|m| str_at(m, "/name").unwrap_or("?").to_string())
+                    .collect();
+            }
             Some("assistant") => {
                 let blocks = v.pointer("/message/content").and_then(|c| c.as_array());
                 let mut text = String::new();
@@ -667,8 +1163,12 @@ fn claude_events(events: &[serde_json::Value], t: &mut Transcript) {
                     match str_at(b, "/type") {
                         Some("text") => text.push_str(str_at(b, "/text").unwrap_or("")),
                         Some("tool_use") if str_at(b, "/name") == Some("Bash") => {
-                            t.shell_commands
-                                .push(str_at(b, "/input/command").unwrap_or("").to_string());
+                            let command = str_at(b, "/input/command").unwrap_or("").to_string();
+                            if str_at(b, "/id").is_some_and(|id| refused.contains(id)) {
+                                t.refused.push(command);
+                            } else {
+                                t.ran(command);
+                            }
                         }
                         _ => {}
                     }
@@ -683,6 +1183,30 @@ fn claude_events(events: &[serde_json::Value], t: &mut Transcript) {
                 }
                 if let Some(c) = v.get("total_cost_usd").and_then(|c| c.as_f64()) {
                     t.cost_usd = Some(c);
+                }
+                let failed = v.get("is_error").and_then(|e| e.as_bool()) == Some(true)
+                    || str_at(v, "/subtype").is_some_and(|s| s.starts_with("error"));
+                if failed {
+                    let errors: Vec<String> = match v.get("errors") {
+                        Some(serde_json::Value::Array(a)) => a
+                            .iter()
+                            .map(|e| e.as_str().map_or_else(|| e.to_string(), str::to_string))
+                            .collect(),
+                        Some(other) => vec![other.to_string()],
+                        None => Vec::new(),
+                    };
+                    let text = format!(
+                        "{} {} {}",
+                        str_at(v, "/subtype").unwrap_or(""),
+                        errors.join(" "),
+                        str_at(v, "/result").unwrap_or("")
+                    );
+                    t.error = v
+                        .get("api_error_status")
+                        .and_then(|s| s.as_u64())
+                        .and_then(ErrorKind::of_status)
+                        .or_else(|| ErrorKind::of_text(&text))
+                        .or(Some(ErrorKind::Other));
                 }
             }
             _ => {}
@@ -702,6 +1226,12 @@ fn codex_events(events: &[serde_json::Value], t: &mut Transcript) {
     let mut seen = std::collections::BTreeSet::new();
     for v in events {
         match str_at(v, "/type") {
+            Some("error" | "turn.failed") => {
+                let message = str_at(v, "/message")
+                    .or_else(|| str_at(v, "/error/message"))
+                    .unwrap_or("");
+                t.error = Some(ErrorKind::of_text(message).unwrap_or(ErrorKind::Other));
+            }
             Some("item.started" | "item.updated" | "item.completed") => {
                 let id = str_at(v, "/item/id").unwrap_or("").to_string();
                 match str_at(v, "/item/type") {
@@ -709,8 +1239,7 @@ fn codex_events(events: &[serde_json::Value], t: &mut Transcript) {
                         t.text = str_at(v, "/item/text").unwrap_or("").to_string();
                     }
                     Some("command_execution") if seen.insert(id) => {
-                        t.shell_commands
-                            .push(str_at(v, "/item/command").unwrap_or("").to_string());
+                        t.ran(str_at(v, "/item/command").unwrap_or("").to_string());
                     }
                     _ => {}
                 }
@@ -734,7 +1263,7 @@ fn codex_events(events: &[serde_json::Value], t: &mut Transcript) {
                         Some(serde_json::Value::String(s)) => s.clone(),
                         _ => String::new(),
                     };
-                    t.shell_commands.push(cmd);
+                    t.ran(cmd);
                 }
                 _ => {}
             },
@@ -743,10 +1272,11 @@ fn codex_events(events: &[serde_json::Value], t: &mut Transcript) {
 }
 
 /// OpenCode `run --format json`: `text` events carry `part.text`,
-/// `tool_use` events whose `part.tool` is `bash` (OpenCode 1.x) or `shell`
-/// (2.x) carry `part.state.input.command`, and each `step_finish` carries
-/// the step's `part.cost`, summed. An `error` event carries the message a
-/// failed call reports.
+/// `tool_use` events whose `part.tool` is `shell` carry
+/// `part.state.input.command` (a call whose `part.state.status`
+/// is `error` with a permission refusal did not run), and each
+/// `step_finish` carries the step's `part.cost`, summed. An `error` event
+/// carries the message a failed call reports.
 fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
     let mut cost: Option<f64> = None;
     for v in events {
@@ -756,12 +1286,18 @@ fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
                     t.text = text.to_string();
                 }
             }
-            Some("tool_use") if matches!(str_at(v, "/part/tool"), Some("bash" | "shell")) => {
-                t.shell_commands.push(
-                    str_at(v, "/part/state/input/command")
-                        .unwrap_or("")
-                        .to_string(),
-                );
+            Some("tool_use") if str_at(v, "/part/tool") == Some("shell") => {
+                let command = str_at(v, "/part/state/input/command")
+                    .unwrap_or("")
+                    .to_string();
+                let error = str_at(v, "/part/state/error").unwrap_or("");
+                let denied = str_at(v, "/part/state/status") == Some("error")
+                    && (error.contains("denied") || error.contains("permission"));
+                if denied {
+                    t.refused.push(command);
+                } else {
+                    t.ran(command);
+                }
             }
             Some("step_finish") => {
                 if let Some(c) = v.pointer("/part/cost").and_then(|c| c.as_f64()) {
@@ -769,9 +1305,12 @@ fn opencode_events(events: &[serde_json::Value], t: &mut Transcript) {
                 }
             }
             Some("error") => {
-                if let Some(message) = str_at(v, "/error/message") {
+                let message = str_at(v, "/error/message").unwrap_or("");
+                if !message.is_empty() {
                     t.text = message.to_string();
                 }
+                let kind = format!("{} {message}", str_at(v, "/error/type").unwrap_or(""));
+                t.error = Some(ErrorKind::of_text(&kind).unwrap_or(ErrorKind::Other));
             }
             _ => {}
         }
@@ -787,18 +1326,18 @@ mod tests {
         let ok = || {
             Some(RoleRecord {
                 works: true,
+                check: Some(true),
                 failure: None,
             })
         };
         HarnessRecord {
             found: true,
-            version: Some("1".into()),
+            version: Some(if kind == Kind::Opencode { "2.4.6" } else { "1" }.into()),
             headless: Some(kind.headless().iter().map(|s| s.to_string()).collect()),
             prompt: Some(Prompt::Stdin),
             failure: None,
             generate: ok(),
             repair: ok(),
-            judge: ok(),
         }
     }
 
@@ -822,8 +1361,9 @@ mod tests {
 
         // claude found but a role fails: not working
         let mut claude = working(Kind::Claude);
-        claude.judge = Some(RoleRecord {
+        claude.repair = Some(RoleRecord {
             works: false,
+            check: None,
             failure: Some("exit status 1".into()),
         });
         record.set(Kind::Claude, claude);
@@ -878,15 +1418,44 @@ mod tests {
                 "opus",
                 "--effort",
                 "high",
-                "--permission-mode",
-                "acceptEdits",
+                "--tools",
+                "Read,Write,Edit,Glob,Grep,Bash,Agent",
                 "--allowedTools",
-                "Read,Write,Edit,Glob,Grep,Bash"
+                "Read,Write,Edit,Glob,Grep,Bash(vitrify check *),Bash(vitrify note *),Agent",
+                "--permission-mode",
+                "dontAsk",
+                "--strict-mcp-config",
             ]
         );
         assert_eq!(cmd.stdin.as_deref(), Some("the prompt"));
         assert_eq!(cmd.cwd, Path::new("/w/s0"));
-        assert!(cmd.env.is_empty());
+        assert_eq!(
+            cmd.env,
+            [(
+                "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
+                "false".to_string()
+            )]
+        );
+
+        // a role whose check tool the probe did not record gets no shell
+        let mut unchecked = working(Kind::Claude);
+        unchecked.generate.as_mut().unwrap().check = Some(false);
+        record.set(Kind::Claude, unchecked);
+        let sel = select(&Settings::default(), &record, &profiles()).unwrap();
+        assert_eq!(sel.tools(Role::Generate), [Tool::Files, Tool::Agents]);
+        let cmd = sel.command(Role::Generate, "p", Path::new("/w"));
+        assert!(
+            cmd.args
+                .windows(2)
+                .any(|w| w == ["--tools", "Read,Write,Edit,Glob,Grep,Agent"]),
+            "{:?}",
+            cmd.args
+        );
+        assert!(
+            !cmd.args.iter().any(|a| a.contains("Bash")),
+            "{:?}",
+            cmd.args
+        );
 
         let mut oc = working(Kind::Opencode);
         oc.prompt = Some(Prompt::Argument);
@@ -900,73 +1469,124 @@ mod tests {
             cmd.args,
             [
                 "run",
+                "--standalone",
                 "--format",
                 "json",
                 "--model",
-                "opencode/deepseek-v4.1-flash-free#low",
+                "amazon-bedrock/global.amazon.ergo-1.0",
                 "the prompt"
             ]
         );
         assert_eq!(cmd.stdin, None);
-        assert_eq!(cmd.env[0].0, "OPENCODE_PERMISSION");
-        assert!(cmd.env[0].1.contains("\"bash\":\"deny\""));
+        assert_eq!(cmd.env[0].0, "OPENCODE_CONFIG_CONTENT");
+        assert!(
+            cmd.env[0]
+                .1
+                .contains(r#"{"action":"shell","resource":"vitrify check *","effect":"allow"}"#)
+        );
+        assert!(
+            cmd.env[0]
+                .1
+                .contains(r#"{"action":"webfetch","resource":"*","effect":"deny"}"#)
+        );
     }
 
     #[test]
-    fn opencode_profiles_adapt_to_the_installed_major() {
-        assert_eq!(major_version(concat!("opencode ", "v", "2.4.6")), Some(2));
-        assert_eq!(major_version("opencode 1.19.5"), Some(1));
-        assert_eq!(major_version("opencode"), None);
-        let table: toml::Table = crate::config::DEFAULT_CONFIG.parse().unwrap();
-        let profiles = Profiles::from_layers(&[(&table, "config.toml".to_string())]).unwrap();
-        let mut current = profiles.get(Kind::Opencode);
+    fn every_tool_is_spelled_for_every_harness() {
+        let all = [Tool::Files, Tool::Shell, Tool::Agents];
+        let (args, _) = tool_flags(Kind::Claude, &all);
         assert_eq!(
-            current.role_args(Role::Generate),
-            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
-        );
-        // a 1.x CLI takes the variant as its own flag
-        current.adapt_opencode(Some("opencode 1.19.5"));
-        assert_eq!(
-            current.role_args(Role::Generate),
+            args[..4],
             [
-                "--model",
-                "opencode/deepseek-v4.1-flash-free",
-                "--variant",
-                "low"
+                "--tools",
+                "Read,Write,Edit,Glob,Grep,Bash,Agent",
+                "--allowedTools",
+                "Read,Write,Edit,Glob,Grep,Bash,Agent"
             ]
         );
-        // and back
-        current.adapt_opencode(Some("opencode 2.4.6"));
+        // no tools: none at all, and nothing allowed
+        let (args, env) = tool_flags(Kind::Claude, &[]);
         assert_eq!(
-            current.role_args(Role::Generate),
-            ["--model", "opencode/deepseek-v4.1-flash-free#low"]
+            args,
+            [
+                "--tools",
+                "",
+                "--permission-mode",
+                "dontAsk",
+                "--strict-mcp-config"
+            ]
+        );
+        assert_eq!(env[0].0, "ENABLE_CLAUDEAI_MCP_SERVERS");
+        let (args, env) = tool_flags(Kind::Codex, &[Tool::Files]);
+        assert_eq!(
+            args,
+            [
+                "--sandbox",
+                "workspace-write",
+                "-c",
+                "features.shell_tool=false"
+            ]
+        );
+        assert!(env.is_empty());
+        let (args, _) = tool_flags(Kind::Codex, &[]);
+        assert_eq!(args[..2], ["--sandbox", "read-only"]);
+        let (args, env) = tool_flags(Kind::Opencode, &all);
+        assert!(args.is_empty());
+        assert_eq!(
+            env[0].1,
+            r#"{"automations":false,"permissions":[{"action":"edit","resource":"*","effect":"allow"},{"action":"shell","resource":"*","effect":"allow"},{"action":"subagent","resource":"*","effect":"allow"},{"action":"webfetch","resource":"*","effect":"deny"}]}"#
+        );
+        let (_, env) = tool_flags(Kind::Opencode, &[]);
+        assert_eq!(
+            env[0].1,
+            r#"{"automations":false,"permissions":[{"action":"edit","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"deny"},{"action":"subagent","resource":"*","effect":"deny"},{"action":"webfetch","resource":"*","effect":"deny"}]}"#
+        );
+    }
+
+    #[test]
+    fn opencode_older_than_the_floor_is_refused() {
+        assert_eq!(semver(concat!("opencode ", "v", "2.4.6")), Some((2, 4, 6)));
+        assert_eq!(semver("2.5.0-beta.1"), Some((2, 5, 0)));
+        assert_eq!(semver("opencode 2.4"), None);
+        assert_eq!(semver("opencode"), None);
+        assert_eq!(opencode_unsupported(Some("opencode 2.4.3")), None);
+        assert_eq!(opencode_unsupported(Some("2.5.1")), None);
+        assert_eq!(
+            opencode_unsupported(Some("opencode 2.4.2")).as_deref(),
+            Some("opencode 2.4.2 is older than 2.4.3, the oldest OpenCode vitrify runs")
+        );
+        assert_eq!(
+            opencode_unsupported(Some("opencode 1.19.5")).as_deref(),
+            Some("opencode 1.19.5 is older than 2.4.3, the oldest OpenCode vitrify runs")
+        );
+        assert_eq!(
+            opencode_unsupported(None).as_deref(),
+            Some(
+                "`opencode --version` printed ``, which names no version; vitrify runs OpenCode 2.4.3 or later"
+            )
         );
 
-        let legacy = HarnessProfile {
-            model_flag: vec!["--model".into(), "{model}".into()],
-            effort_flag: vec!["--variant".into(), "{effort}".into()],
-            generate: RoleProfile {
-                model: "opencode/kimi-k3".into(),
-                effort: "high".into(),
-                ..RoleProfile::default()
-            },
-            ..HarnessProfile::default()
-        };
-        let mut upgraded = legacy.clone();
-        upgraded.adapt_opencode(Some("opencode 2.4.6"));
+        // a run refuses a record of an older OpenCode, however it is chosen
+        let mut record = ProbeRecord::default();
+        let mut old = working(Kind::Opencode);
+        old.version = Some("opencode 2.4.2".into());
+        record.set(Kind::Opencode, old);
+        let msg = refusal(select(&Settings::default(), &record, &profiles()).unwrap_err());
         assert_eq!(
-            upgraded.role_args(Role::Generate),
-            ["--model", "opencode/kimi-k3#high"]
+            msg,
+            "error: opencode 2.4.2 is older than 2.4.3, the oldest OpenCode vitrify runs → opencode upgrade, then vitrify probe"
         );
-        // an unknown version or a custom spelling is left alone
-        let mut unknown = legacy.clone();
-        unknown.adapt_opencode(Some("opencode"));
-        assert_eq!(unknown, legacy);
-        let mut custom = legacy;
-        custom.effort_flag = vec!["--reasoning".into(), "{effort}".into()];
-        let before = custom.clone();
-        custom.adapt_opencode(Some("opencode 2.4.6"));
-        assert_eq!(custom, before);
+        let mut preferring = Settings::default();
+        preferring.harness.preferred = "opencode".into();
+        assert!(select(&preferring, &record, &profiles()).is_err());
+        // another harness recorded first is unaffected
+        record.set(Kind::Claude, working(Kind::Claude));
+        assert_eq!(
+            select(&Settings::default(), &record, &profiles())
+                .unwrap()
+                .kind,
+            Kind::Claude
+        );
     }
 
     #[test]
@@ -1018,24 +1638,78 @@ mod tests {
             msg.contains("`harness.claude.worker` is not a known key"),
             "{msg}"
         );
-        let msg = refusal(parse("[harness.claude.judge]\nmodel = \"opus\"\n").unwrap_err());
+        let msg = refusal(parse("[harness.claude.repair]\nmodel = \"opus\"\n").unwrap_err());
         assert!(msg.contains("must contain {model}"), "{msg}");
-        let msg = refusal(parse("[harness.codex.judge]\nenv = { A = 1 }\n").unwrap_err());
+        let msg = refusal(
+            parse("[harness.opencode]\neffort_flag = [\"--variant\", \"{effort}\"]\n").unwrap_err(),
+        );
         assert!(
-            msg.contains("`harness.codex.judge.env.A` must be a string"),
+            msg.contains(
+                "`harness.opencode.effort_flag` spells `--variant`, a flag OpenCode does not have"
+            ),
+            "{msg}"
+        );
+        assert!(
+            msg.ends_with(
+                "→ set `harness.opencode.effort_flag = [\"--model\", \"{model}#{effort}\"]` and `harness.opencode.model_flag = [\"--model\", \"{model}\"]` in c.toml"
+            ),
+            "{msg}"
+        );
+        let msg = refusal(parse("[harness.codex.repair]\nenv = { A = 1 }\n").unwrap_err());
+        assert!(
+            msg.contains("`harness.codex.repair.env.A` must be a string"),
+            "{msg}"
+        );
+        // the judge is retired: its table is an unknown key
+        let msg = refusal(parse("[harness.claude.judge]\nmodel = \"best\"\n").unwrap_err());
+        assert!(
+            msg.contains("`harness.claude.judge` is not a known key"),
             "{msg}"
         );
         // an effort flag carrying {model} needs a model to fill it
         let msg = refusal(
             parse(
-                "[harness.opencode]\nmodel_flag = [\"--model\", \"{model}\"]\neffort_flag = [\"--model\", \"{model}#{effort}\"]\n[harness.opencode.judge]\neffort = \"max\"\n",
+                "[harness.opencode]\nmodel_flag = [\"--model\", \"{model}\"]\neffort_flag = [\"--model\", \"{model}#{effort}\"]\n[harness.opencode.repair]\neffort = \"max\"\n",
             )
             .unwrap_err(),
         );
         assert!(
-            msg.contains("`harness.opencode.judge.model` must be set"),
+            msg.contains("`harness.opencode.repair.model` must be set"),
             "{msg}"
         );
+        // tool flags belong to `tools`
+        let msg = refusal(
+            parse("[harness.claude.generate]\nargs = [\"--permission-mode\", \"acceptEdits\"]\n")
+                .unwrap_err(),
+        );
+        assert!(
+            msg.contains("spells the tool flag `--permission-mode`"),
+            "{msg}"
+        );
+        assert!(msg.contains("harness.claude.generate.tools"), "{msg}");
+        let msg = refusal(
+            parse("[harness.codex.repair]\nargs = [\"-c\", \"features.shell_tool=false\"]\n")
+                .unwrap_err(),
+        );
+        assert!(msg.contains("features.shell_tool"), "{msg}");
+        let msg = refusal(
+            parse("[harness.codex.generate]\ntools = [\"files\", \"check\"]\n").unwrap_err(),
+        );
+        assert!(msg.contains("lists `check`"), "{msg}");
+        assert!(msg.contains("cannot be enforced"), "{msg}");
+        let msg = refusal(parse("[harness.codex.generate]\ntools = [\"agents\"]\n").unwrap_err());
+        assert!(msg.contains("Codex has no subagents"), "{msg}");
+        let msg = refusal(
+            parse("[harness.claude.generate]\ntools = [\"files\", \"web\"]\n").unwrap_err(),
+        );
+        assert!(msg.contains("lists `web`, which is not a tool"), "{msg}");
+        let msg = refusal(parse("[harness.claude.generate]\nbrief = \"loose\"\n").unwrap_err());
+        assert!(msg.contains("must be \"lean\" or \"strict\""), "{msg}");
+        let msg = refusal(
+            parse("[harness.opencode.generate]\nenv = { OPENCODE_PERMISSION = \"{}\" }\n")
+                .unwrap_err(),
+        );
+        assert!(msg.contains("is never read by OpenCode"), "{msg}");
     }
 
     #[test]
@@ -1052,7 +1726,8 @@ mod tests {
         let t = parse_stream(Kind::Claude, out);
         assert_eq!(t.text, "Done.\n{\"unit\":\"U-004\"}");
         assert_eq!(t.cost_usd, Some(0.1026));
-        assert_eq!(t.shell_commands, ["echo hi"]);
+        assert_eq!(t.other, ["echo hi"]);
+        assert!(t.checks.is_empty() && t.refused.is_empty());
         // cut off before the result: the last assistant text
         let cut: String = out.lines().take(5).collect::<Vec<_>>().join("\n") + "\n{\"type\":\"res";
         let t = parse_stream(Kind::Claude, &cut);
@@ -1072,20 +1747,20 @@ mod tests {
         let t = parse_stream(Kind::Codex, out);
         assert_eq!(t.text, "OK");
         assert_eq!(t.cost_usd, None);
-        assert_eq!(t.shell_commands, ["bash -lc ls"]);
+        assert_eq!(t.other, ["bash -lc ls"]);
         let msg_shape = r#"{"msg":{"type":"exec_command_begin","command":["bash","-lc","make"]}}
 {"msg":{"type":"agent_message","message":"partial"}}
 {"msg":{"type":"task_complete","last_agent_message":"final"}}
 "#;
         let t = parse_stream(Kind::Codex, msg_shape);
         assert_eq!(t.text, "final");
-        assert_eq!(t.shell_commands, ["bash -lc make"]);
+        assert_eq!(t.other, ["bash -lc make"]);
     }
 
     #[test]
     fn opencode_stream_sums_step_costs() {
         let out = r#"{"type":"step_start","part":{"type":"step-start"}}
-{"type":"tool_use","part":{"type":"tool","tool":"bash","state":{"status":"completed","input":{"command":"pytest -q"}}}}
+{"type":"tool_use","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"pytest -q"}}}}
 {"type":"tool_use","part":{"type":"tool","tool":"shell","state":{"status":"completed","input":{"command":"make test"}}}}
 {"type":"tool_use","part":{"type":"tool","tool":"edit","state":{"status":"completed","input":{}}}}
 {"type":"step_finish","part":{"type":"step-finish","cost":0.25}}
@@ -1095,7 +1770,7 @@ mod tests {
         let t = parse_stream(Kind::Opencode, out);
         assert_eq!(t.text, "OK");
         assert_eq!(t.cost_usd, Some(0.75));
-        assert_eq!(t.shell_commands, ["pytest -q", "make test"]);
+        assert_eq!(t.other, ["pytest -q", "make test"]);
     }
 
     #[test]
@@ -1107,9 +1782,72 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_call_names_its_error_kind() {
+        let claude = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"errors":["Rate limited"],"result":""}"#;
+        assert_eq!(
+            parse_stream(Kind::Claude, claude).error,
+            Some(ErrorKind::RateLimit)
+        );
+        let claude = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded"}"#;
+        assert_eq!(
+            parse_stream(Kind::Claude, claude).error,
+            Some(ErrorKind::Overloaded)
+        );
+        let claude = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+        assert_eq!(parse_stream(Kind::Claude, claude).error, None);
+        let oc = r#"{"type":"error","error":{"type":"provider.auth","message":"Invalid API key"}}"#;
+        assert_eq!(
+            parse_stream(Kind::Opencode, oc).error,
+            Some(ErrorKind::Auth)
+        );
+        let codex = r#"{"type":"turn.failed","error":{"message":"stream error: overloaded"}}"#;
+        assert_eq!(
+            parse_stream(Kind::Codex, codex).error,
+            Some(ErrorKind::Overloaded)
+        );
+        assert!(ErrorKind::RateLimit.is_transient());
+        assert!(!ErrorKind::Auth.is_transient());
+        assert_eq!(
+            ErrorKind::of_text("claude: not signed in → run `claude login`"),
+            Some(ErrorKind::Auth)
+        );
+    }
+
+    #[test]
     fn plain_output_is_the_text() {
         let t = parse_stream(Kind::Claude, "OK\n");
         assert_eq!(t.text, "OK");
-        assert!(t.shell_commands.is_empty());
+        assert!(t.commands().is_empty());
+    }
+
+    #[test]
+    fn refused_calls_are_read_from_the_stream_and_checks_counted_apart() {
+        // as Claude Code writes them under --permission-mode dontAsk: the
+        // run still exits 0
+        let out = r#"{"type":"system","subtype":"init","mcp_servers":[{"name":"mcp-local-rag","status":"connected"}]}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"vitrify check"}}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"pytest -q"}}]}}
+{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"toolu_2","decision_reason_type":"mode","message":"Permission to use Bash has been denied"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_3","name":"Bash","input":{"command":"vitrify note \"tokens are a list\""}}]}}
+{"type":"result","subtype":"success","result":"done","total_cost_usd":0.1}
+"#;
+        let t = parse_stream(Kind::Claude, out);
+        assert_eq!(
+            t.checks,
+            ["vitrify check", "vitrify note \"tokens are a list\""]
+        );
+        assert!(t.other.is_empty());
+        assert_eq!(t.refused, ["pytest -q"]);
+        assert_eq!(t.mcp_servers, ["mcp-local-rag"]);
+
+        let oc = r#"{"type":"tool_use","part":{"tool":"shell","state":{"status":"completed","input":{"command":"vitrify check test"}}}}
+{"type":"tool_use","part":{"tool":"shell","state":{"status":"error","input":{"command":"touch x"},"error":"permission denied: touch x"}}}
+"#;
+        let t = parse_stream(Kind::Opencode, oc);
+        assert_eq!(t.checks, ["vitrify check test"]);
+        assert_eq!(t.refused, ["touch x"]);
+        assert!(is_check("bash -lc 'vitrify check -- pytest -q tests/a.py'"));
+        assert!(!is_check("vitrify checkout"));
+        assert!(!is_check("echo vitrify check"));
     }
 }

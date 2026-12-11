@@ -13,7 +13,7 @@ use vitrify_core::plan;
 use vitrify_core::state::TestRecord;
 
 /// A probe record in which claude works.
-pub const CLAUDE_WORKS: &str = "\n[probe]\ngit = \"git version 2.40.0\"\n\n[probe.claude]\nfound = true\nheadless = [\"claude\", \"-p\"]\nprompt = \"stdin\"\n\n[probe.claude.generate]\nworks = true\n\n[probe.claude.repair]\nworks = true\n\n[probe.claude.judge]\nworks = true\n";
+pub const CLAUDE_WORKS: &str = "\n[probe]\ngit = \"git version 2.40.0\"\n\n[probe.claude]\nfound = true\nheadless = [\"claude\", \"-p\"]\nprompt = \"stdin\"\n\n[probe.claude.generate]\nworks = true\n\n[probe.claude.repair]\nworks = true\n";
 
 pub fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/calc")

@@ -23,22 +23,26 @@ consumes: [C-001, C-002, C-003, C-004]
 - **U-004.R5** — THE SYSTEM SHALL treat the single argument verbatim, including when it begins
   with `-`.
 
-## Implementation
+## Constraints
 
-- Create `calc/__main__.py` implementing C-004: define `main(argv) -> int` taking the argument
-  list after the program name, and end the module with
+- Use no argument-parsing library: flag parsing conflicts with expressions that begin with `-`
+  (TDD §6.1, R5).
+- Import only `sys`, `calc.errors` (C-001), `calc.tokenizer` (C-002) and `calc.evaluator` (C-003)
+  (Ground Rules).
+
+## Approach
+
+- `calc/__main__.py` implements C-004: a `main(argv) -> int` taking the argument list after the
+  program name, and the module ending with
   `if __name__ == "__main__": sys.exit(main(sys.argv[1:]))`.
-- Inspect `argv` directly; use no argument-parsing library, since flag parsing conflicts with
-  expressions that begin with `-` (TDD §6.1, R5). `len(argv) != 1` → the usage path (R3).
+- Inspect `argv` directly: `len(argv) != 1` → the usage path (R3).
 - Pipeline: `tokenize` (C-002), then `evaluate` (C-003), inside one `try` block catching only the
-  C-001 error (R4). Let any other exception propagate.
+  C-001 error (R4); any other exception propagates.
 - Format per R2: when `result.denominator == 1`, print `result.numerator`; otherwise print
   `f"{result.numerator}/{result.denominator}"`; `fractions.Fraction` already normalizes the sign
   and lowest terms (C-003).
-- Write results with `print(...)` and diagnostics with `print(..., file=sys.stderr)`; never mix
-  the streams (R1, R3, R4).
-- Imports: `sys`, `calc.errors` (C-001), `calc.tokenizer` (C-002), `calc.evaluator` (C-003);
-  nothing else.
+- Results go to stdout with `print(...)` and diagnostics to stderr with
+  `print(..., file=sys.stderr)` (R1, R3, R4).
 - The pre-written `tests/test_cli.py` checks this unit.
 
 ## Verification

@@ -2,10 +2,14 @@
 
 For people who write the technical design document an SDD is derived from. The TDD records why:
 the problem, the goals, the architecture, the rationale and the rejected alternatives. The SDD
-then records what, exactly. No coding session ever reads the TDD; it shapes the SDD, and the SDD
-cites it.
+then records what, exactly, and cites the TDD as `TDD §n` for the why.
 
-What an SDD takes from each section of a TDD, and the checklist a TDD must pass before an SDD is
+Coding sessions are given the SDD's text and the TDD's path. A session reads the TDD when a reason
+matters to a choice: why a rule exists, why an alternative was rejected. It never takes a rule from
+the TDD that the SDD does not state. So the TDD shapes the SDD, and its reasons reach the sessions
+that build it.
+
+What an SDD takes from each section of a TDD, and the criteria a TDD must meet before an SDD is
 derived from it, are printed by:
 
 ```sh
@@ -36,15 +40,19 @@ status: Draft
 `status` moves from `Draft` to `In Review` when the design is ready for review, and to `Approved`
 when the person who owns the design approves it. `authoring.approval` names who may give that
 approval: `"human"` (the default) is the design owner, while `"agent"` lets an agent set
-`status: Approved` itself once every line of the readiness checklist passes except
-`status is Approved`. The setting delegates sign-off, not design authority. That status is the
-only field lint reads, and it matters: an SDD is built only while its TDD is Approved. Setting the
-TDD back to `In Review` for a revision stops its SDDs building until it is approved again.
+`status: Approved` itself once the TDD meets every readiness criterion but the one on its status.
+The setting delegates sign-off, not design authority. Lint reads only the front matter, and the
+status matters most: an SDD is built only while its TDD is Approved. Setting the TDD back to
+`In Review` for a revision stops its SDDs building until it is approved again.
 
 ## The six sections
 
 Keep the numbers §1 to §6. SDD text cites them (`TDD §3.2`), so new material appends and removed
 material leaves its number unused.
+
+Write the reasons down. The SDD states each rule with its reason in a line and cites the section
+for more; a session that meets a choice inside its unit reads that section to decide the way the
+design intends. A decision with no rationale gives it nothing to go on.
 
 ### §1 Context and Scope
 
@@ -73,8 +81,10 @@ contract consumed across SDDs.
 
 Data models, interfaces, algorithms: the section the SDD consumes most, and the strictest. Give
 exact module paths, names, field types, ranges, nullability, error codes and orderings. The
-contracts freeze exactly what this section says, and units generated side by side see nothing
-else, so "TBD at implementation time" here is a mismatch there.
+contracts freeze exactly what this section says, and units generated side by side see each other
+only through them, so "TBD at implementation time" here is a mismatch there. Algorithms and edge
+cases become units' Approach, advice their sessions may depart from; a surface something else
+relies on becomes a binding Constraint.
 
 calc's §3 defines the error type and its four codes, the token shape, the grammar, the evaluation
 algorithm, and how the acceptance suite skips a missing module and fails under strict mode.
@@ -93,9 +103,9 @@ units, never a sequence of steps.
 
 ### §6 Alternatives and Technical Debt
 
-Each rejected alternative with its reason, so that the SDD can forbid it ("never evaluate input as
-code: rejected, TDD §6.1") and nobody reopens it later. Accepted debt is scope deferred to a later
-revision.
+Each rejected alternative with its reason, so that the SDD can forbid it in a Constraint ("never
+evaluate input as code: rejected, TDD §6.1"), a session can read why, and nobody reopens it later.
+Accepted debt is scope deferred to a later revision.
 
 ## Open questions
 
@@ -105,9 +115,9 @@ the SDD as open `Q-###` entries that block the units they touch.
 
 ## Ready for an SDD
 
-Run the readiness checklist at the end of `vitrify schema tdd` line by line. The test for every
-sentence: could the SDD's author turn it into a pinned version, a contract line, a requirement or
-a check without asking anyone? If not, sharpen it.
+Check the TDD against the criteria at the end of `vitrify schema tdd`, "Ready for SDD authoring
+when". The test for every sentence: could the SDD's author turn it into a pinned version, a
+contract line, a requirement or a check without asking anyone? If not, sharpen it.
 
 Then set `status: Approved` and commit. Lint reports an Active SDD whose TDD is not Approved.
 
@@ -119,7 +129,8 @@ design change:
 1. Set the TDD to `In Review` and revise it. Its SDDs stop building.
 2. Approve it again.
 3. Edit the SDD's text in place to match, and resolve the question in `decisions.md`.
-4. Commit everything in one commit; the units whose reading sets changed regenerate.
+4. Commit everything in one commit; the units whose reading sets changed regenerate. The TDD is
+   in no reading set, so an edit to it alone regenerates nothing.
 
 A local choice the TDD never needed to make takes the short way: a `D-###` in the SDD's
 `decisions.md`, with no revision.

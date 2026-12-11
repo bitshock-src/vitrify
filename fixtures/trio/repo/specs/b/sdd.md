@@ -1,7 +1,7 @@
 ---
 sdd: b
 title: b — text summaries and their command line
-schema_version: 3.0
+schema_version: 4.0
 status: Active
 tdd: ../../docs/tdd/trio.md
 scope_roots: [b/, tests/b/]
@@ -14,6 +14,7 @@ commands:
   build: python3 -m compileall -q -f b tests/b
   lint: none
   test: python3 -m unittest discover -s tests/b -t .
+  check: python3 -m py_compile
 ---
 
 # b

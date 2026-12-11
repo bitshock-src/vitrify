@@ -2,11 +2,16 @@
 //! an error that carries one ([`crate::exit::Exit`]).
 
 pub mod brief;
+pub mod check;
+pub mod edit;
 pub mod init;
+pub mod land;
 pub mod lint;
 pub mod new;
+pub mod note;
 pub mod plan;
 pub mod probe;
+pub mod repair;
 pub mod run;
 pub mod schema;
 pub mod stamp;

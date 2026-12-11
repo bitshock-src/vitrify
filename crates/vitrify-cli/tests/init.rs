@@ -1,7 +1,6 @@
 //! `vitrify init` with the stub-worker standing in for the harness CLIs:
 //! it writes every default and a probe record, refuses an existing
-//! `config.toml` (scenario 20), and fails when a role's flags are rejected
-//! (scenario 22).
+//! `config.toml`, and fails when a role's flags are rejected.
 
 mod setup_kit;
 
@@ -30,16 +29,24 @@ fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
     );
     assert!(
         text.contains(
-            "ok: claude generate: --model opus --effort medium --permission-mode acceptEdits"
+            "ok: claude generate: --model opus --effort medium --tools Read,Write,Edit,Glob,Grep,Bash,Agent --allowedTools \"Read,Write,Edit,Glob,Grep,Bash(vitrify check *),Bash(vitrify note *),Agent\" --permission-mode dontAsk --strict-mcp-config · check tool works\n"
         ),
         "{text}"
     );
     assert!(
-        text.contains("ok: claude judge: --model best --effort xhigh --tools \"\"\n"),
+        text.contains("ok: codex repair: -m gpt-6.2-sol -c model_reasoning_effort=\"high\" --sandbox workspace-write -c features.shell_tool=true\n"),
         "{text}"
     );
     assert!(
-        text.contains("ok: opencode 2.4.6: opencode run --format json, prompt on stdin"),
+        text.contains(
+            "ok: opencode 2.4.6: opencode run --standalone --format json, prompt on stdin"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "ok: opencode generate: --model amazon-bedrock/global.amazon.ergo-1.0 · check tool works\n"
+        ),
         "{text}"
     );
     assert!(
@@ -51,23 +58,26 @@ fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
     // the shipped defaults byte for byte, then the record
     let written = m.config_text();
     assert!(written.starts_with(DEFAULT_CONFIG), "{written}");
-    assert!(written.starts_with("schema = 2"));
+    assert!(written.starts_with("schema = 3"));
     let table = m.config();
     assert_eq!(table["run"]["workers"].as_integer(), Some(20));
     assert_eq!(table["run"]["jobs"].as_integer(), Some(0));
-    assert_eq!(
-        table["run"]["session_timeout_minutes"].as_integer(),
-        Some(30)
-    );
-    assert_eq!(table["run"]["repair_attempts"].as_integer(), Some(3));
+    assert!(table["run"].get("session_timeout_minutes").is_none());
+    assert!(table["run"].get("repair_attempts").is_none());
     assert_eq!(table["run"]["repair_cycles"].as_integer(), Some(5));
+    assert_eq!(table["run"]["stall_seconds"].as_integer(), Some(300));
+    assert_eq!(table["run"]["check_seconds"].as_integer(), Some(90));
     assert_eq!(
         table["lint"]["readset_budget_bytes"].as_integer(),
         Some(65536)
     );
     assert_eq!(
-        table["harness"]["claude"]["judge"]["model"].as_str(),
-        Some("best")
+        table["harness"]["claude"]["generate"]["tools"],
+        toml::Value::Array(vec!["files".into(), "check".into(), "agents".into()])
+    );
+    assert_eq!(
+        table["harness"]["opencode"]["repair"]["model"].as_str(),
+        Some("amazon-bedrock/global.amazon.ergo-1.0")
     );
 
     let probe = &table["probe"];
@@ -76,9 +86,12 @@ fn init_on_an_empty_home_writes_every_default_and_a_probe_record() {
     assert_eq!(claude["found"].as_bool(), Some(true));
     assert_eq!(claude["version"].as_str(), Some("2.1.332 (Claude Code)"));
     assert_eq!(claude["prompt"].as_str(), Some("stdin"));
-    for role in ["generate", "repair", "judge"] {
+    for role in ["generate", "repair"] {
         assert_eq!(claude[role]["works"].as_bool(), Some(true), "{role}");
+        assert_eq!(claude[role]["check"].as_bool(), Some(true), "{role}");
     }
+    // Codex has no check tool to probe
+    assert!(probe["codex"]["generate"].get("check").is_none());
     assert_eq!(probe["codex"]["prompt"].as_str(), Some("stdin"));
     assert_eq!(probe["opencode"]["prompt"].as_str(), Some("stdin"));
 
@@ -118,11 +131,13 @@ fn the_role_flags_reach_the_harness_with_the_prompt_as_a_run_passes_it() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-    let judge = calls
+    let repair = calls
         .iter()
-        .find(|c| c["harness"] == "claude" && c["args"].to_string().contains("xhigh"))
-        .expect("the judge role ran");
-    let args: Vec<&str> = judge["args"]
+        .find(|c| {
+            c["harness"] == "claude" && c["args"].as_array().unwrap().contains(&"high".into())
+        })
+        .expect("the repair role ran");
+    let args: Vec<&str> = repair["args"]
         .as_array()
         .unwrap()
         .iter()
@@ -136,28 +151,36 @@ fn the_role_flags_reach_the_harness_with_the_prompt_as_a_run_passes_it() {
             "stream-json",
             "--verbose",
             "--model",
-            "best",
+            "opus",
             "--effort",
-            "xhigh",
+            "high",
             "--tools",
-            ""
+            "Read,Write,Edit,Glob,Grep,Bash,Agent",
+            "--allowedTools",
+            "Read,Write,Edit,Glob,Grep,Bash(vitrify check *),Bash(vitrify note *),Agent",
+            "--permission-mode",
+            "dontAsk",
+            "--strict-mcp-config",
         ]
     );
-    assert_eq!(judge["prompt_via"], "stdin");
+    assert_eq!(repair["prompt_via"], "stdin");
+    // a role with the check tool and no shell is probed at its boundary
     let oc_generate = calls
         .iter()
-        .find(|c| c["harness"] == "opencode" && c["args"].to_string().contains("#low"))
-        .expect("opencode's generate role ran");
+        .find(|c| {
+            c["harness"] == "opencode" && c["prompt"] == vitrify_cli::cmd::probe::CHECK_PROBE_PROMPT
+        })
+        .expect("opencode's generate role ran at its boundary");
     assert_eq!(oc_generate["prompt_via"], "stdin");
-    assert_eq!(oc_generate["prompt"], "Reply with the single word OK");
     assert_eq!(
         oc_generate["args"],
         serde_json::json!([
             "run",
+            "--standalone",
             "--format",
             "json",
             "--model",
-            "opencode/deepseek-v4.1-flash-free#low"
+            "amazon-bedrock/global.amazon.ergo-1.0"
         ])
     );
 }
@@ -227,31 +250,53 @@ fn a_harness_that_fails_its_headless_probe_fails_init() {
 
 #[test]
 fn a_role_whose_flags_the_harness_rejects_fails_init() {
-    // scenario 22: the account cannot reach the judge's model
+    // the account cannot reach a role's model or effort
     let mut m = Machine::new(&["claude"]);
-    m.with_env("STUB_REJECT", "--model=best");
+    m.with_env("STUB_REJECT", "--effort=high");
     let out = m.vitrify().arg("init").output().unwrap();
     let text = stdout(&out);
     assert_eq!(out.status.code(), Some(2), "{text}");
     assert!(text.contains("ok: claude generate:"), "{text}");
     assert!(
-        text.contains("FAIL: claude judge: --model best --effort xhigh --tools \"\": exit status 1: error: option '--model <value>' argument 'best' is invalid."),
+        text.contains("FAIL: claude repair: --model opus --effort high --tools "),
         "{text}"
     );
-    assert!(text.contains("→ fix [harness.claude.judge] in "), "{text}");
-    let judge = &m.config()["probe"]["claude"]["judge"];
-    assert_eq!(judge["works"].as_bool(), Some(false));
     assert!(
-        judge["failure"]
+        text.contains(
+            ": exit status 1: error: option '--effort <value>' argument 'high' is invalid."
+        ),
+        "{text}"
+    );
+    assert!(text.contains("→ fix [harness.claude.repair] in "), "{text}");
+    let repair = &m.config()["probe"]["claude"]["repair"];
+    assert_eq!(repair["works"].as_bool(), Some(false));
+    assert!(
+        repair["failure"]
             .as_str()
             .unwrap()
-            .contains("'best' is invalid")
+            .contains("'high' is invalid")
     );
 
     // so the run, not mid-run but before it starts, refuses naming probe
     let cfg = config::load(&m.home, None, &[]).unwrap();
     let err = harness::select(&cfg.settings, &cfg.probe, &cfg.profiles).unwrap_err();
     assert!(err.to_string().ends_with("→ vitrify probe"), "{err}");
+}
+
+#[test]
+fn a_claude_role_that_starts_with_an_mcp_server_fails_its_probe() {
+    // --strict-mcp-config keeps the user's servers out; a CLI that ignores
+    // it shows them in its init event, and the role fails
+    let mut m = Machine::new(&["claude"]);
+    m.with_env("STUB_MCP", "mcp-local-rag")
+        .with_env("STUB_IGNORE", "--strict-mcp-config");
+    let out = m.vitrify().arg("init").output().unwrap();
+    let text = stdout(&out);
+    assert_eq!(out.status.code(), Some(2), "{text}");
+    assert!(
+        text.contains("the session started with MCP servers (mcp-local-rag)"),
+        "{text}"
+    );
 }
 
 #[test]

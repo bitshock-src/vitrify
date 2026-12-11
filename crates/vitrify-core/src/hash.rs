@@ -188,7 +188,7 @@ pub fn reading_set(repo: &Repo, sdd: &Sdd, unit: &Unit, budget: usize) -> Readin
     }
 }
 
-fn is_separator(c: char) -> bool {
+pub(crate) fn is_separator(c: char) -> bool {
     c.is_whitespace() || "'\"`;|&()<>=,:".contains(c)
 }
 
@@ -208,7 +208,7 @@ pub fn named_files<'a>(text: &str, candidates: impl IntoIterator<Item = &'a str>
         .collect()
 }
 
-fn word_names(word: &str, path: &str) -> bool {
+pub(crate) fn word_names(word: &str, path: &str) -> bool {
     let mut w = word;
     while let Some(rest) = w.strip_prefix("./") {
         w = rest;
@@ -603,9 +603,9 @@ mod tests {
 
     #[test]
     fn only_the_global_region_of_sdd_md_counts() {
-        let old = "---\nsdd: a\nschema_version: 3.0\n---\n## Overview\nold\n## Ground Rules\n- g\n## Technology Decisions\n- t\n";
-        let new_elsewhere = "---\nsdd: a\nschema_version: 3.0\ntitle: x\n---\n## Overview\nnew\n## Ground Rules\n- g\n## Technology Decisions\n- t\n";
-        let new_global = "---\nsdd: a\nschema_version: 3.0\n---\n## Overview\nold\n## Ground Rules\n- g2\n## Technology Decisions\n- t\n";
+        let old = "---\nsdd: a\nschema_version: 4.0\n---\n## Overview\nold\n## Ground Rules\n- g\n## Technology Decisions\n- t\n";
+        let new_elsewhere = "---\nsdd: a\nschema_version: 4.0\ntitle: x\n---\n## Overview\nnew\n## Ground Rules\n- g\n## Technology Decisions\n- t\n";
+        let new_global = "---\nsdd: a\nschema_version: 4.0\n---\n## Overview\nold\n## Ground Rules\n- g2\n## Technology Decisions\n- t\n";
         let mut regions = GlobalRegions::default();
         regions.insert("old", old);
         let recorded = tr(&[("sdd.md", "old")]);

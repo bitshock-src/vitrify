@@ -1,7 +1,7 @@
 ---
 sdd: pkg
 title: pkg — text tallies
-schema_version: 3.0
+schema_version: 4.0
 status: Active
 tdd: ../../docs/tdd/trio.md
 scope_roots: [pkg/]
@@ -13,6 +13,7 @@ commands:
   build: none
   lint: cd pkg && python3 -m compileall -q -f tally tests
   test: cd pkg && python3 -m unittest discover -s tests -t .
+  check: python3 -m py_compile
 ---
 
 # pkg

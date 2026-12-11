@@ -8,6 +8,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
       "commands": {
         "bootstrap": "none",
         "build": "python3 -m compileall -q calc tests",
+        "check": "python3 -m py_compile",
         "lint": "python3 -m unittest tests.test_style",
         "test": "python3 -m unittest discover -s tests -t ."
       },
@@ -107,16 +108,17 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
           }
         ],
         "file": {
-          "oid": "021c29b4b317170df282bc44a193b14503bec879",
+          "oid": "e2667c8365b78fd0d2f79385aa057b073d8ed36c",
           "path": "specs/calc/decisions.md"
         },
+        "final_newline": true,
         "open_markers": []
       },
       "depends_on": [],
       "diagnostics": [],
       "dir": "specs/calc",
       "file": {
-        "oid": "4301158eac666bd49a5c73ea079baa271d66f637",
+        "oid": "79faa6756f349d459ada454f271f871a928d24c9",
         "path": "specs/calc/sdd.md"
       },
       "inputs": [],
@@ -129,7 +131,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
         "tests/test_style.py",
         "tests/test_tokenizer.py"
       ],
-      "schema_version": "3.0",
+      "schema_version": "4.0",
       "scope_roots": [
         "calc/",
         "tests/"
@@ -137,15 +139,15 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
       "sections": [
         {
           "heading": "Overview",
-          "line": 20
+          "line": 21
         },
         {
           "heading": "Ground Rules",
-          "line": 31
+          "line": 32
         },
         {
           "heading": "Technology Decisions",
-          "line": 57
+          "line": 59
         }
       ],
       "slug": "calc",
@@ -163,7 +165,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
             "C-001"
           ],
           "file": {
-            "oid": "c8a89856740bec5bd32b4351bdd1682da7f6064e",
+            "oid": "4c2ea7030abdc4569b12624e0b778933b7e3e56f",
             "path": "specs/calc/units/U-001-errors.md"
           },
           "id": "U-001",
@@ -204,7 +206,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
                   4
                 ]
               },
-              "line": 37
+              "line": 41
             }
           ],
           "sections": [
@@ -213,12 +215,16 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
               "line": 11
             },
             {
-              "heading": "Implementation",
+              "heading": "Constraints",
               "line": 23
             },
             {
+              "heading": "Approach",
+              "line": 28
+            },
+            {
               "heading": "Verification",
-              "line": 33
+              "line": 37
             }
           ],
           "title": "Shared error type"
@@ -229,7 +235,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
             "C-002"
           ],
           "file": {
-            "oid": "1c21748dffcd8e75197a5e423d57514b9127a4ef",
+            "oid": "ce8fe9323ebf9ee08a31cb9bfddf0c357b1f84f4",
             "path": "specs/calc/units/U-002-tokenizer.md"
           },
           "id": "U-002",
@@ -273,7 +279,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
             {
               "command": "SDD_REQUIRE_IMPL=1 python3 -m unittest tests/test_tokenizer.py",
               "covers": "all",
-              "line": 45
+              "line": 48
             }
           ],
           "sections": [
@@ -282,12 +288,16 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
               "line": 11
             },
             {
-              "heading": "Implementation",
+              "heading": "Constraints",
               "line": 27
             },
             {
+              "heading": "Approach",
+              "line": 32
+            },
+            {
               "heading": "Verification",
-              "line": 41
+              "line": 44
             }
           ],
           "title": "Tokenizer"
@@ -299,7 +309,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
             "C-003"
           ],
           "file": {
-            "oid": "e4447c9c08f40b08314c3f936739e42c676f81e0",
+            "oid": "d9551b3ab9f968970b219e44a9deb524d09fed63",
             "path": "specs/calc/units/U-003-evaluator.md"
           },
           "id": "U-003",
@@ -364,7 +374,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
                   8
                 ]
               },
-              "line": 52
+              "line": 57
             }
           ],
           "sections": [
@@ -373,12 +383,16 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
               "line": 11
             },
             {
-              "heading": "Implementation",
+              "heading": "Constraints",
               "line": 30
             },
             {
+              "heading": "Approach",
+              "line": 39
+            },
+            {
               "heading": "Verification",
-              "line": 48
+              "line": 53
             }
           ],
           "title": "Evaluator"
@@ -391,7 +405,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
             "C-004"
           ],
           "file": {
-            "oid": "efbfe57fd2a03dc04d74ff31378831fbf52e756e",
+            "oid": "91f83fb0c1dd110c57c67555c482eb5501b2c69a",
             "path": "specs/calc/units/U-004-cli.md"
           },
           "id": "U-004",
@@ -438,7 +452,7 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
                   5
                 ]
               },
-              "line": 48
+              "line": 52
             }
           ],
           "sections": [
@@ -447,12 +461,16 @@ expression: "pretty(&json!({ \"sdds\": repo.sdds, \"tdds\": repo.tdds }))"
               "line": 11
             },
             {
-              "heading": "Implementation",
+              "heading": "Constraints",
               "line": 26
             },
             {
+              "heading": "Approach",
+              "line": 33
+            },
+            {
               "heading": "Verification",
-              "line": 44
+              "line": 48
             }
           ],
           "title": "Command-line entry point"

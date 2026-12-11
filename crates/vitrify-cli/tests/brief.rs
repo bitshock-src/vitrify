@@ -74,13 +74,13 @@ fn assert_framed(command: &str, out: &str) {
 }
 
 #[test]
-fn the_index_lists_the_six_briefs_and_who_reads_each() {
+fn the_index_lists_the_five_briefs_and_who_reads_each() {
     let out = stdout_of(&["brief"]);
     assert_framed("vitrify brief", &out);
     for b in &BRIEFS {
         assert!(out.contains(&format!("| `{}` |", b.task)), "{}", b.task);
     }
-    assert_eq!(BRIEFS.len(), 6);
+    assert_eq!(BRIEFS.len(), 5);
 }
 
 #[test]
@@ -110,7 +110,9 @@ fn authoring_approval_selects_the_sign_off_wording_in_briefs_and_schemas() {
             "{task}: {human}"
         );
         assert!(
-            agent.contains("Set `status: Approved` yourself when the readiness checklist"),
+            agent.contains(
+                "Set `status: Approved` yourself once the TDD meets every readiness criterion"
+            ),
             "{task}: {agent}"
         );
         assert!(
@@ -182,16 +184,16 @@ fn a_part_that_does_not_exist_is_refused_naming_the_first_part() {
     let home = tempfile::tempdir().unwrap();
     for part in ["0", "99"] {
         let assert = vitrify(&home)
-            .args(["brief", "judge", "--part", part])
+            .args(["brief", "generate", "--part", part])
             .assert()
             .code(3);
         let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
         let last = stderr.lines().last().unwrap();
         assert!(
-            last.starts_with("error: `vitrify brief judge` prints in one part"),
+            last.starts_with("error: `vitrify brief generate` prints in one part"),
             "{last}"
         );
-        assert!(last.ends_with("→ vitrify brief judge"), "{last}");
+        assert!(last.ends_with("→ vitrify brief generate"), "{last}");
     }
     vitrify(&home)
         .args(["brief", "--part", "2"])
@@ -200,7 +202,7 @@ fn a_part_that_does_not_exist_is_refused_naming_the_first_part() {
 }
 
 #[test]
-fn the_settings_the_briefs_are_filled_from_are_the_ten_settings() {
+fn the_settings_the_briefs_are_filled_from_are_every_setting() {
     let defaults = vitrify_cli::config::Settings::default();
     let settings: Settings = vitrify_cli::cmd::brief::settings_of(&defaults);
     let keys: Vec<&str> = settings.keys().map(String::as_str).collect();
@@ -210,4 +212,53 @@ fn the_settings_the_briefs_are_filled_from_are_the_ten_settings() {
     assert_eq!(settings["run.workers"], "20");
     assert_eq!(settings["lint.readset_budget_bytes"], "65536");
     assert_eq!(settings["authoring.approval"], "human");
+}
+
+#[test]
+fn a_session_brief_prints_lean_by_default_and_strict_on_request_with_every_tools_text() {
+    for task in ["generate", "repair"] {
+        let lean = stdout_of(&["brief", task]);
+        let strict = stdout_of(&["brief", task, "--variant", "strict"]);
+        assert_eq!(stdout_of(&["brief", task, "--variant", "lean"]), lean);
+        assert_ne!(lean, strict, "{task}");
+        for out in [&lean, &strict] {
+            assert!(
+                out.contains("vitrify check"),
+                "{task}: the check tool's text"
+            );
+            assert!(out.contains("subagents"), "{task}: the agents tool's text");
+            assert!(
+                !out.contains("Run nothing"),
+                "{task}: printed with every tool"
+            );
+            for tag in ["{{#", "{{^", "{{/", "{{run."] {
+                assert!(!out.contains(tag), "{task}: {tag}");
+            }
+        }
+        assert!(
+            strict.contains("follow the Approach unless it contradicts something binding")
+                || strict.contains("Follow the Approach unless it contradicts something binding"),
+            "{task}: {strict}"
+        );
+    }
+}
+
+#[test]
+fn a_variant_of_a_brief_without_variants_is_refused() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        vec!["brief", "run", "--variant", "strict"],
+        vec!["brief", "--variant", "lean"],
+    ] {
+        let assert = vitrify(&home).args(&args).assert().code(3);
+        let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+        assert!(
+            stderr
+                .lines()
+                .last()
+                .unwrap()
+                .ends_with("→ vitrify brief generate --variant strict"),
+            "{stderr}"
+        );
+    }
 }

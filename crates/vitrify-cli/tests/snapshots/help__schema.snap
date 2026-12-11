@@ -28,9 +28,10 @@ Prints:  the schema in the frame `vitrify brief` uses: its length and last line 
 Exit status: 0 printed · 3 a part that does not exist
 Config:  the settings a schema names: lint.readset_budget_bytes for both,
          authoring.approval for tdd
-Reading: read a schema whole, to its end line. Never cut it with head, tail, grep or
-         sed -n; if your tool truncates output, run `vitrify schema <kind> > <file>`
-         and read the file to its end.
+Reading: read a schema whole, to its end line. Never cut your first read with head,
+         tail, grep or sed -n; once you have read it whole, grep a file you saved it to
+         for what you need again. If your tool truncates output, run
+         `vitrify schema <kind> > <file>` and read the file to its end.
 Examples:
   vitrify schema
   vitrify schema tdd

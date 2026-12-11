@@ -415,6 +415,90 @@ impl Worktree {
         Ok(())
     }
 
+    /// Lays `paths` of commit `work` over the worktree, which has `base`
+    /// checked out, as uncommitted changes: each path `work` has is
+    /// written as `work` has it, each it lacks is removed, and the index
+    /// is reset to `base`, so every change shows as the worktree's own.
+    pub fn overlay(&self, work: &str, base: &str, put: &[String], gone: &[String]) -> Result<()> {
+        check_rev(work)?;
+        check_rev(base)?;
+        if !put.is_empty() {
+            let mut list = Vec::new();
+            for p in put {
+                list.extend_from_slice(p.as_bytes());
+                list.push(0);
+            }
+            Call::new(
+                &self.path,
+                [
+                    "checkout",
+                    work,
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ],
+            )
+            .stdin(&list)
+            .ok()?;
+        }
+        for p in gone {
+            let file = self.path.join(p);
+            if file.exists() {
+                std::fs::remove_file(&file).map_err(|e| GitError::io("overlay", &file, e))?;
+            }
+        }
+        Call::new(&self.path, ["reset", "-q", base]).ok()?;
+        Ok(())
+    }
+
+    /// Every file of the worktree, tracked or untracked, ignored ones left
+    /// out, sorted.
+    pub fn files(&self) -> Result<Vec<String>> {
+        let out = Call::new(
+            &self.path,
+            [
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+        )
+        .ok()?;
+        let mut files: Vec<String> = out
+            .split(|&b| b == 0)
+            .filter(|f| !f.is_empty())
+            .map(lossy)
+            .filter(|p| self.path.join(p).exists())
+            .collect();
+        files.sort();
+        files.dedup();
+        Ok(files)
+    }
+
+    /// Each path that differs from its `HEAD`, with git's two-letter status
+    /// (`??` for an untracked file), read without touching the index:
+    /// `status --porcelain -z --untracked-files=all --no-renames`.
+    pub fn status(&self) -> Result<Vec<(String, String)>> {
+        let out = Call::new(
+            &self.path,
+            [
+                "status",
+                "--porcelain",
+                "-z",
+                "--untracked-files=all",
+                "--no-renames",
+            ],
+        )
+        .ok()?;
+        let mut entries: Vec<(String, String)> = out
+            .split(|&b| b == 0)
+            .filter(|e| e.len() > 3)
+            .map(|e| (lossy(&e[..2]), lossy(&e[3..])))
+            .collect();
+        entries.sort_by(|a, b| a.1.cmp(&b.1));
+        Ok(entries)
+    }
+
     /// What it changed against its `HEAD`, sorted by path: tracked files
     /// edited or deleted, and untracked files git does not ignore. The new
     /// contents are written to the object store as blobs, so

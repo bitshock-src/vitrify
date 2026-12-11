@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use vitrify_cli::engine::job::{Cancel, Msg, Role, SessionEnd, SessionInput, UnitRef};
+use vitrify_cli::engine::job::{Cancel, Msg, Role, SessionEnd, SessionInput, Subject, UnitRef};
 use vitrify_cli::engine::session::{self, Launch};
 use vitrify_cli::engine::signals;
-use vitrify_cli::harness::{HarnessProfile, Kind, Prompt, Selected};
+use vitrify_cli::harness::{HarnessProfile, Kind, Prompt, Selected, Tool};
 
 pub struct Bed {
     _tmp: tempfile::TempDir,
@@ -65,6 +65,7 @@ impl Bed {
             profile.generate.env.insert(k.to_string(), v);
         }
         profile.generate.args = vec!["--model".into(), "opus".into()];
+        profile.generate.tools = vec![Tool::Files, Tool::Shell];
         Selected {
             kind: Kind::Claude,
             headless: vec![
@@ -76,6 +77,7 @@ impl Bed {
             ],
             prompt,
             profile,
+            check: Vec::new(),
         }
     }
 
@@ -98,7 +100,8 @@ impl Bed {
             harness,
             sessions: &self.sessions,
             scratch: &self.scratch,
-            timeout,
+            stall: timeout,
+            env: Vec::new(),
         };
         let (tx, rx) = mpsc::channel();
         let r = session::spawn(&launch, &self.wt, &input(), PROMPT, cancel, &tx, 7);
@@ -111,12 +114,15 @@ const PROMPT: &str = "vitrify generate calc:U-004\n\nthe brief and the reading s
 
 fn input() -> SessionInput {
     SessionInput {
-        unit: UnitRef::new("calc", "U-004"),
+        subject: Subject::Unit(UnitRef::new("calc", "U-004")),
         role: Role::Generate,
         n: 2,
         slot: 0,
         base: "0".repeat(40),
-        evidence: None,
+        repair: None,
+        previous: None,
+        unlanded: Default::default(),
+        prio: Default::default(),
     }
 }
 
@@ -133,7 +139,7 @@ fn no_report(end: &SessionEnd) -> &str {
 fn a_done_session_writes_its_files_logs_and_groups() {
     let b = bed();
     let (r, msgs) = b.run("", MINUTE, &Cancel::new());
-    assert!(matches!(r.end, SessionEnd::Done { .. }), "{:?}", r.end);
+    assert!(matches!(r.end, SessionEnd::Done), "{:?}", r.end);
     assert_eq!(r.cost_usd, Some(0.01));
     assert!(r.commands.is_empty());
     assert!(r.landed.is_none());
@@ -182,13 +188,19 @@ fn a_done_session_writes_its_files_logs_and_groups() {
 #[test]
 fn a_question_and_an_environment_cause_are_read_from_the_report() {
     let b = bed();
-    let (r, _) = b.run("calc:U-004#*=question:Which base?", MINUTE, &Cancel::new());
+    let (r, _) = b.run(
+        "calc:U-004#*=question:Which base?+problem:the row is slow",
+        MINUTE,
+        &Cancel::new(),
+    );
     assert_eq!(
         r.end,
-        SessionEnd::Question {
-            question: "Which base?".into()
+        SessionEnd::Questions {
+            questions: vec![(UnitRef::new("calc", "U-004"), "Which base?".into())]
         }
     );
+    // problems come with any outcome
+    assert_eq!(r.report.unwrap().problems, ["the row is slow"]);
     let (r, _) = b.run("calc:U-004#*=environment:no python", MINUTE, &Cancel::new());
     assert_eq!(
         r.end,
@@ -202,7 +214,7 @@ fn a_question_and_an_environment_cause_are_read_from_the_report() {
 fn a_silent_session_has_no_report_line() {
     let b = bed();
     let (r, _) = b.run("calc:U-004#*=copy+silent", MINUTE, &Cancel::new());
-    assert_eq!(no_report(&r.end), "no report line");
+    assert!(no_report(&r.end).starts_with("no report line"));
 }
 
 #[test]
@@ -214,19 +226,45 @@ fn a_crash_is_no_report_with_its_exit_and_stderr() {
 }
 
 #[test]
-fn a_session_past_its_limit_is_stopped_and_named_a_timeout() {
+fn a_session_whose_output_stays_silent_is_stopped_and_named_so() {
+    // the stall backstop: no output for the window stops the group
     let b = bed();
     let (r, msgs) = b.run(
-        "calc:U-004#*=sleep:20000",
-        Duration::from_millis(300),
+        "calc:U-004#*=copy+stall:20000",
+        Duration::from_millis(500),
         &Cancel::new(),
     );
-    assert_eq!(no_report(&r.end), "timed out after 300ms");
+    assert_eq!(no_report(&r.end), "stopped: output silent for 500 ms");
+    assert!(r.stalled);
     assert!(r.millis < 10_000, "{}", r.millis);
     let Msg::Group { pgid, .. } = msgs[0] else {
         unreachable!()
     };
     assert!(!signals::group_alive(pgid));
+    // its last output is kept for the cause the retry hears
+    assert!(r.output_tail.contains("Write") || !r.output_tail.is_empty());
+}
+
+#[test]
+fn a_session_that_keeps_writing_has_no_time_limit() {
+    // three seconds of output every 200 ms outlasts a 500 ms window
+    let b = bed();
+    let (r, _) = b.run(
+        "calc:U-004#*=copy+beat:3000",
+        Duration::from_millis(500),
+        &Cancel::new(),
+    );
+    assert_eq!(r.end, SessionEnd::Done, "{:?}", r.end);
+    assert!(!r.stalled);
+    assert!(r.millis >= 3000, "{}", r.millis);
+}
+
+#[test]
+fn a_rate_limited_session_names_its_error_kind() {
+    let b = bed();
+    let (r, _) = b.run("calc:U-004#*=copy+ratelimit", MINUTE, &Cancel::new());
+    assert!(matches!(r.end, SessionEnd::NoReport { .. }), "{:?}", r.end);
+    assert_eq!(r.error, Some(vitrify_cli::harness::ErrorKind::RateLimit));
 }
 
 #[test]
@@ -238,7 +276,8 @@ fn cancel_kills_the_sessions_group() {
         harness: &harness,
         sessions: &b.sessions,
         scratch: &b.scratch,
-        timeout: MINUTE,
+        stall: MINUTE,
+        env: Vec::new(),
     };
     let (tx, rx) = mpsc::channel();
     let started = std::time::Instant::now();
@@ -269,7 +308,7 @@ fn shell_commands_are_counted_from_the_stream() {
         MINUTE,
         &Cancel::new(),
     );
-    assert!(matches!(r.end, SessionEnd::Done { .. }), "{:?}", r.end);
+    assert!(matches!(r.end, SessionEnd::Done), "{:?}", r.end);
     assert_eq!(r.commands, ["ls", "true"]);
 }
 
@@ -277,7 +316,7 @@ fn shell_commands_are_counted_from_the_stream() {
 fn the_prompt_goes_as_the_last_argument_when_the_probe_recorded_so() {
     let b = bed();
     let (r, _) = b.run_with(&b.harness("", Prompt::Argument), MINUTE, &Cancel::new());
-    assert!(matches!(r.end, SessionEnd::Done { .. }), "{:?}", r.end);
+    assert!(matches!(r.end, SessionEnd::Done), "{:?}", r.end);
 }
 
 #[test]

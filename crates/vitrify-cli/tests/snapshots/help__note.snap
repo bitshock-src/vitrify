@@ -1,0 +1,26 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+In a session: leave a note for later sessions, or read the notes
+
+Usage: vitrify note [TEXT]...
+
+Arguments:
+  [TEXT]...
+          The note; without it, the notes of the SDD and its upstream SDDs
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   VITRIFY_CONTROL and VITRIFY_SESSION, which the run sets for each session; through
+         the run's control socket, the notes log of the session's SDD and its upstream SDDs
+Writes:  with a text, one entry of the SDD's notes log,
+         .vitrify/runs/<job>/notes/<slug>.jsonl, and a `noted` event
+Prints:  with a text, `noted`; without one, the notes, newest last, or `no notes yet`
+Exit status: 0 done · 1 error · 3 refused: outside a session
+Examples:
+  vitrify note "the evaluator indexes tokens, so U-002 keeps them in a list"
+  vitrify note
+Procedure (read it whole): vitrify brief generate

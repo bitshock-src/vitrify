@@ -9,7 +9,7 @@ use vitrify_core::spec::{SddStatus, TddStatus};
 
 fn sdd_md(slug: &str, extra: &str) -> String {
     format!(
-        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 3.0\nstatus: Active\ntdd: ../../docs/{slug}.md\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
+        "---\nsdd: {slug}\ntitle: {slug}\nschema_version: 4.0\nstatus: Active\ntdd: ../../docs/{slug}.md\n{extra}commands:\n  bootstrap: none\n  build: none\n  lint: none\n  test: make test-{slug}\n---\n## Overview\no\n## Ground Rules\ng\n## Technology Decisions\nt\n"
     )
 }
 
@@ -39,7 +39,7 @@ fn discovery_records_problems_per_file_and_keeps_going() {
         ),
         (
             "specs/zdup/sdd.md",
-            "---\nsdd: lib\nschema_version: 3.0\n---\n",
+            "---\nsdd: lib\nschema_version: 4.0\n---\n",
         ),
         ("notes/sdd.md", "# just a file named sdd.md\n"),
         ("other/sdd.md", "---\ntitle: no sdd key\n---\n"),
@@ -75,7 +75,7 @@ fn discovery_records_problems_per_file_and_keeps_going() {
         vec![
             "specs/lib/units/U-002-broken.md Some(1) the unit has no front matter between `---` lines",
             "specs/lib/units/notes.md None a unit file is named `U-###-<name>.md`",
-            "specs/lib/state.json None state.json: format 2 is not 3",
+            "specs/lib/state.json None `state.json` is format 2; this vitrify reads format 4",
         ]
     );
     assert_eq!(
@@ -88,14 +88,14 @@ fn discovery_records_problems_per_file_and_keeps_going() {
     assert_eq!(old.diagnostics.len(), 1);
     assert_eq!(
         old.diagnostics[0].message,
-        "schema_version `2.2` is not 3.0"
+        "schema_version `2.2` is not 4.0"
     );
     assert_eq!(old.diagnostics[0].line, Some(3));
 }
 
 #[test]
 fn missing_keys_and_bad_values_are_reported() {
-    let text = "---\nsdd: Bad_Slug\nschema_version: 3.0\nstatus: Built\ntdd: ../../../x.md\nscope_roots: [/abs]\ncommands:\n  test: x\n  deploy: y\nshared_inputs: [a]\n---\n## Ground Rules\n";
+    let text = "---\nsdd: Bad_Slug\nschema_version: 4.0\nstatus: Built\ntdd: ../../../x.md\nscope_roots: [/abs]\ncommands:\n  test: x\n  deploy: y\nshared_inputs: [a]\n---\n## Ground Rules\n";
     let (repo, _) = repo_of(&files(&[("specs/x/sdd.md", text)]));
     let s = &repo.sdds[0];
     let msgs: Vec<&str> = s.diagnostics.iter().map(|d| d.message.as_str()).collect();
@@ -131,7 +131,7 @@ fn test_key_inputs_follow_the_recipe() {
     );
     let fs = files(&[
         ("specs/lib/sdd.md", lib.as_str()),
-        ("specs/lib/state.json", "{\"format\": 3}"),
+        ("specs/lib/state.json", "{\"format\": 4}"),
         ("specs/app/sdd.md", app.as_str()),
         ("specs/pinned/sdd.md", pinned.as_str()),
         ("lib/core.py", "core"),

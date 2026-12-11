@@ -127,7 +127,12 @@ type Placed = (String, Vec<UnitRef>, bool);
 
 /// Each placement, and the unplaced step names.
 fn placed(t: &Trio, slug: &str, r: &TestResult) -> (Vec<Placed>, Vec<String>) {
-    let a = attribute_in(&t.specs, &t.checkout(), slug, r, &BTreeSet::new());
+    // the SDD and its upstream SDDs: b reads a's code
+    let scope: Vec<String> = match slug {
+        "b" => vec!["a".into(), "b".into()],
+        s => vec![s.to_string()],
+    };
+    let a = attribute_in(&t.specs, &t.checkout(), slug, &scope, r, &BTreeSet::new());
     (
         a.placed
             .into_iter()
@@ -261,7 +266,7 @@ fn a_named_defect_is_placed_on_the_owner_of_the_path_its_output_names() {
 
 #[test]
 fn a_pkg_failure_is_placed_by_the_tail_of_its_path_from_pkg() {
-    // scenario 29: Lint runs from pkg/ and names tally/count.py; Test names
+    // Lint runs from pkg/ and names tally/count.py; Test names
     // the absolute path inside the checkout
     let t = trio(&["named/pkg/tally/count.py"]);
     let r = pass(&t, "pkg");

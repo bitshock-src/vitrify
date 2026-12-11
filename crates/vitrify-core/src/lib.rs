@@ -1,5 +1,5 @@
 //! vitrify-core: the pure part of vitrify. It reads SDD bundles and TDDs in
-//! schema 3.0, builds the SDD graph, computes reading sets, traces, code
+//! schema 4.0, builds the SDD graph, computes reading sets, traces, code
 //! hashes and test keys, lints specs, plans runs, attributes failures to
 //! units, fills briefs and serves the embedded content. It runs no git and no
 //! processes, and prints nothing.

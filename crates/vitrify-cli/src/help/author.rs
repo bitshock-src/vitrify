@@ -10,16 +10,22 @@ Prints:  the index (each brief, who reads it, and when, and what prints in parts
          A brief longer than 10 KiB or 250 lines prints in parts at its `##` headings;
          every part lists all the parts, and each part's end line names the next
          (`vitrify brief <task> --part <n>`).
-Exit status: 0 printed · 3 an unknown task, or a part that does not exist
+         generate and repair are the prompts sessions get: --variant prints the lean
+         variant (the default, for frontier models) or the strict one (for smaller
+         models), each with the text of every tool a session may have
+Exit status: 0 printed · 3 an unknown task, a part that does not exist, or --variant
+         for a brief without variants
 Config:  the settings a brief names: run.*, lint.readset_budget_bytes, mainline,
          harness.preferred, authoring.approval
-Reading: read a brief whole, to its end line, before acting on any of it. Never cut it
-         with head, tail, grep or sed -n; if your tool truncates output, run
-         `vitrify brief <task> > <file>` and read the file to its end.
+Reading: read a brief whole, to its end line, before acting on any of it. Never cut your
+         first read with head, tail, grep or sed -n; once you have read it whole, grep a
+         file you saved it to for what you need again. If your tool truncates output,
+         run `vitrify brief <task> > <file>` and read the file to its end.
 Examples:
   vitrify brief
   vitrify brief author
   vitrify brief author --part 2
+  vitrify brief generate --variant strict
 Procedure (read it whole): vitrify brief <task>";
 
 pub const SCHEMA: &str = "\
@@ -31,9 +37,10 @@ Prints:  the schema in the frame `vitrify brief` uses: its length and last line 
 Exit status: 0 printed · 3 a part that does not exist
 Config:  the settings a schema names: lint.readset_budget_bytes for both,
          authoring.approval for tdd
-Reading: read a schema whole, to its end line. Never cut it with head, tail, grep or
-         sed -n; if your tool truncates output, run `vitrify schema <kind> > <file>`
-         and read the file to its end.
+Reading: read a schema whole, to its end line. Never cut your first read with head,
+         tail, grep or sed -n; once you have read it whole, grep a file you saved it to
+         for what you need again. If your tool truncates output, run
+         `vitrify schema <kind> > <file>` and read the file to its end.
 Examples:
   vitrify schema
   vitrify schema tdd

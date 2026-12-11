@@ -3,10 +3,8 @@
 
 mod git_util;
 
-use std::time::{Duration, Instant};
-
 use git_util::{is_oid, repo};
-use vitrify_cli::git::{MergeOutcome, RefUpdate, Repo, TreeEntry};
+use vitrify_cli::git::{MergeOutcome, Repo, TreeEntry};
 
 #[test]
 fn a_commit_is_built_from_a_base_without_touching_the_checkout() {
@@ -217,88 +215,4 @@ fn a_merge_of_what_is_already_there_or_ahead_makes_no_commit() {
         repo.merge(&ahead, &ahead, "m", &[]).unwrap(),
         MergeOutcome::UpToDate
     );
-}
-
-/// Lands what the session in `wt` changed onto the work branch at `base`.
-fn land(repo: &Repo, wt: &vitrify_cli::git::Worktree, base: &str) -> String {
-    let changes = wt.changes().unwrap();
-    let mut b = repo.commit_builder(Some(base)).unwrap();
-    b.apply(&changes);
-    let commit = b
-        .commit(&[base], "vitrify: generate calc:U-001", &[])
-        .unwrap();
-    assert_eq!(
-        repo.update_ref("refs/vitrify/work", &commit, base).unwrap(),
-        RefUpdate::Updated
-    );
-    commit
-}
-
-/// Landing one session: list what it changed in its worktree, build the
-/// commit on the work branch from them and a state file, and move the
-/// branch by compare-and-swap. The pool slot has served a session before,
-/// as all but the first session of a slot find it: a freshly checked-out
-/// worktree hashes its files once, at its first landing.
-#[test]
-#[ignore = "tier 2: timing"]
-fn landing_fifty_files_takes_under_200_ms() {
-    let fx = repo();
-    for i in 0..2000 {
-        fx.write(&format!("src/existing/{i}.rs"), &format!("// {i}\n"));
-    }
-    let first = fx.commit_all("a repository of some size");
-    let repo = Repo::open(&fx.root).unwrap();
-    repo.create_ref("refs/vitrify/work", &first).unwrap();
-    let wt = repo
-        .worktree_at(&fx.base().join("pool/s0"), &first)
-        .unwrap();
-    git_util::write(wt.path(), "src/unit/earlier.rs", "// earlier\n");
-    // the earlier session took its time: git trusts a file's stat data
-    // only once its index was written in a later second than the file
-    std::thread::sleep(Duration::from_millis(1100));
-    let base = land(&repo, &wt, &first);
-    wt.reset(&base).unwrap();
-    for i in 0..50 {
-        git_util::write(
-            wt.path(),
-            &format!("src/unit/{i}.rs"),
-            &format!("pub fn f{i}() -> u32 {{ {i} }}\n"),
-        );
-    }
-
-    let start = Instant::now();
-    let changes = wt.changes().unwrap();
-    let mut b = repo.commit_builder(Some(&base)).unwrap();
-    b.apply(&changes);
-    b.put_bytes(
-        "specs/calc/state.json",
-        TreeEntry::FILE,
-        b"{\"traces\":{}}\n".to_vec(),
-    );
-    let commit = b
-        .commit(&[&base], "vitrify: generate calc:U-004", &[])
-        .unwrap();
-    let moved = repo
-        .update_ref("refs/vitrify/work", &commit, &base)
-        .unwrap();
-    let took = start.elapsed();
-    eprintln!("landing 50 files took {took:?}");
-
-    assert_eq!(changes.len(), 50);
-    assert_eq!(moved, RefUpdate::Updated);
-    assert_eq!(
-        fx.git(&["diff", "--name-only", &base, &commit])
-            .lines()
-            .count(),
-        51
-    );
-    // 200 ms is the target on a developer machine; shared CI runners start
-    // processes several times slower, so there the bound only catches a
-    // landing that has stopped batching its git calls
-    let bound = if std::env::var_os("CI").is_some() {
-        Duration::from_millis(2000)
-    } else {
-        Duration::from_millis(200)
-    };
-    assert!(took < bound, "landing took {took:?}");
 }

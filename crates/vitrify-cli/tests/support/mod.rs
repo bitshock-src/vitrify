@@ -37,9 +37,9 @@ const SETTING_VARS: [&str; 10] = [
     "VITRIFY_AUTHORING_APPROVAL",
     "VITRIFY_RUN_WORKERS",
     "VITRIFY_RUN_JOBS",
-    "VITRIFY_RUN_SESSION_TIMEOUT_MINUTES",
-    "VITRIFY_RUN_REPAIR_ATTEMPTS",
     "VITRIFY_RUN_REPAIR_CYCLES",
+    "VITRIFY_RUN_STALL_SECONDS",
+    "VITRIFY_RUN_CHECK_SECONDS",
     "VITRIFY_RUN_WORKTREE_DIR",
     "VITRIFY_LINT_READSET_BUDGET_BYTES",
     "VITRIFY_HARNESS_PREFERRED",
@@ -446,11 +446,7 @@ impl Env {
         let mut selected =
             harness::select(&config.settings, &config.probe, &config.profiles).unwrap();
         selected.headless[0] = self.bin.join("claude").display().to_string();
-        for role in [
-            &mut selected.profile.generate,
-            &mut selected.profile.repair,
-            &mut selected.profile.judge,
-        ] {
+        for role in [&mut selected.profile.generate, &mut selected.profile.repair] {
             for (k, v) in self.env.iter().filter(|(k, _)| k.starts_with("STUB_")) {
                 role.env.insert(k.clone(), v.clone());
             }
@@ -466,6 +462,13 @@ impl Env {
         let run_dir = runs::RunDir::create(&self.repo, job).unwrap();
         let settings = config.settings.clone();
         RunCtx {
+            control: Arc::new(vitrify_cli::engine::control::Control::new(
+                std::env::temp_dir()
+                    .join(format!("vitrify-test-{}-{job}", std::process::id()))
+                    .join("control.sock"),
+            )),
+            durations: Arc::new(Mutex::new(Default::default())),
+            notes: Arc::new(vitrify_cli::engine::notes::NotesLog::new(run_dir.path())),
             job: job.to_string(),
             run_dir: run_dir.path().to_path_buf(),
             mainline: "main".into(),

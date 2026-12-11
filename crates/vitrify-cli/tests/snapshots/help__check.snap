@@ -1,0 +1,42 @@
+---
+source: crates/vitrify-cli/tests/help.rs
+expression: long_help(name)
+---
+In a session: preview the landing and run the SDD's checks, under the run's caps
+
+Usage: vitrify check [OPTIONS] [LABEL] [-- <COMMAND>...]
+
+Arguments:
+  [LABEL]
+          A command the prompt lists: bootstrap, build, lint, test, or a row as U-###.<n>
+
+  [COMMAND]...
+          A narrowed command to run, after `--`, such as one test file
+
+Options:
+      --probe
+          Answer `vitrify probe`'s boundary check
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Reads:   VITRIFY_CONTROL and VITRIFY_SESSION, which the run sets for each session; the
+         session's worktree; through the run's control socket, the session's context and
+         the last duration of each command (.vitrify/durations.json)
+Writes:  nothing in the worktree; the run records each check as a `check` event
+Prints:  without a label: each changed path that will land (`(new file)` for an untracked
+         one) and each that will be dropped, with why, then the SDD's `check` command on
+         the session's owned files; with a label or a command: its output tail, then a line
+         with its exit status and duration. Every command holds a command token while it
+         runs and is cut off at run.check_seconds; one whose last run took longer is
+         refused, since the test phase runs it after landing
+Exit status: 0 the check passed · 1 error · 2 the check failed, was cut off, or a path
+         would be dropped · 3 refused: outside a session, an unknown label, a command
+         that runs git, or a command whose last run took longer than the cap
+Config:  run.check_seconds (the run's)
+Examples:
+  vitrify check
+  vitrify check test
+  vitrify check U-003.1
+  vitrify check -- python3 -m unittest tests/test_tokenizer.py
+Procedure (read it whole): vitrify brief generate

@@ -14,8 +14,13 @@ pub enum SddStatus {
     Active,
 }
 
-/// The four commands of `commands:`, each as written: a shell command or
-/// `none`. `None` is a missing key.
+/// The commands of `commands:`, each as written: a shell command or `none`.
+/// `None` is a missing key.
+///
+/// The four test-pass steps are required; `check` is optional (absent is
+/// `none`). `check` is the fast per-unit check a session runs through
+/// `vitrify check`: no test pass runs it and the test key leaves it out,
+/// since it is advisory.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Commands {
     /// Brings the environment up to date.
@@ -26,21 +31,26 @@ pub struct Commands {
     pub lint: Option<String>,
     /// Runs the whole suite.
     pub test: Option<String>,
+    /// The fast per-unit check sessions run, with a unit's owned files as
+    /// its arguments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
 }
 
 impl Commands {
     /// The step names, in the order a test pass runs them and the test key
-    /// serializes them.
+    /// serializes them. `check` is not one: no test pass runs it.
     pub const STEPS: [&'static str; 4] = ["bootstrap", "build", "lint", "test"];
 
-    /// The command of a step as written (`none` included); `None` when the
-    /// key is missing or the step is unknown.
+    /// The command of a step, or of `check`, as written (`none` included);
+    /// `None` when the key is missing or the name is unknown.
     pub fn get(&self, step: &str) -> Option<&str> {
         match step {
             "bootstrap" => self.bootstrap.as_deref(),
             "build" => self.build.as_deref(),
             "lint" => self.lint.as_deref(),
             "test" => self.test.as_deref(),
+            "check" => self.check.as_deref(),
             _ => None,
         }
     }
@@ -62,7 +72,7 @@ pub struct Sdd {
     pub file: FileRef,
     /// `title`.
     pub title: Option<String>,
-    /// `schema_version` as written; only `3.0` is read further.
+    /// `schema_version` as written; only `4.0` is read further.
     pub schema_version: String,
     /// `status`; `None` when missing or not `Draft` or `Active`.
     pub status: Option<SddStatus>,
@@ -111,7 +121,7 @@ pub struct Sdd {
 }
 
 impl Sdd {
-    /// Whether the SDD is at schema 3.0, the only version read further.
+    /// Whether the SDD is at schema 4.0, the only version read further.
     pub fn is_supported(&self) -> bool {
         self.schema_version == SCHEMA_VERSION
     }
@@ -341,6 +351,7 @@ pub(super) fn parse(file: FileRef, text: &str) -> Option<Sdd> {
                     "build" => &mut s.commands.build,
                     "lint" => &mut s.commands.lint,
                     "test" => &mut s.commands.test,
+                    "check" => &mut s.commands.check,
                     _ => {
                         d.push(Diagnostic::new(
                             &path,
@@ -364,7 +375,7 @@ pub(super) fn parse(file: FileRef, text: &str) -> Option<Sdd> {
         Some(_) => d.push(Diagnostic::new(
             &path,
             line("commands"),
-            "`commands` must be a map of bootstrap, build, lint and test",
+            "`commands` must be a map of bootstrap, build, lint, test and an optional check",
         )),
         None => {}
     }

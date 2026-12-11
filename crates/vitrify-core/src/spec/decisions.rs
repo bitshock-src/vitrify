@@ -40,6 +40,9 @@ pub struct Decisions {
     pub entries: Vec<Entry>,
     /// `OPEN(Q-###)` markers in the file itself.
     pub open_markers: Vec<Marker>,
+    /// Whether the file ends with a newline (or is empty). Appending a
+    /// question to one that does not adds it.
+    pub final_newline: bool,
 }
 
 impl Decisions {
@@ -135,6 +138,7 @@ pub(super) fn parse(file: FileRef, text: &str, out: &mut Vec<Diagnostic>) -> Dec
         file,
         entries,
         open_markers,
+        final_newline: text.is_empty() || text.ends_with('\n'),
     }
 }
 

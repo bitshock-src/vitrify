@@ -6,5 +6,3 @@
   separate like punctuation, so a slug holds ASCII letters and digits only. Affects U-002.
 
 ## Questions
-
-None.

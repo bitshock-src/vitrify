@@ -43,9 +43,16 @@ pub enum Outcome {
         repaired: u32,
         test_passes: u32,
     },
-    /// It stopped; `detail` is the whole text after `blocked`, e.g.
-    /// `U-004 asks Q-012: "…" (specs/web/decisions.md)`.
-    Blocked { detail: String },
+    /// It stopped; `detail` is the cause, e.g. `U-004 asks Q-012: "…"`.
+    Blocked {
+        detail: String,
+        /// The units its failing pass points to, as leads.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        leads: Vec<String>,
+        /// Its handoff bundle, relative to the repository root.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bundle: Option<String>,
+    },
     /// Nothing to do: its records held.
     Clean,
 }
@@ -81,10 +88,12 @@ pub struct FirstPass {
 /// The `failures` line's numbers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failures {
-    /// Failures attributed in this run.
+    /// Failing steps acted on in this run, handed off or not.
     pub total: u32,
+    /// Of those, placed on units by the paths and rows they name: leads.
     pub by_path: u32,
-    pub by_judge: u32,
+    /// Of those, placed on no unit.
+    pub unplaced: u32,
     /// Attributed to more than one unit, or to a unit other than the one whose row failed.
     pub across_units: u32,
     /// Repair sessions whose every given check passed in the SDD's next test pass.
@@ -99,8 +108,25 @@ pub struct Sessions {
     pub total: u32,
     pub generate: u32,
     pub repair: u32,
-    /// Generate sessions that ran at least one shell command.
-    pub generate_ran_commands: u32,
+    /// Checks sessions ran through `vitrify check`, refused ones included.
+    pub checks: u32,
+    /// Of those, refused: their last run took longer than the cap.
+    pub checks_refused: u32,
+    /// Of those, cut off at the cap.
+    pub checks_capped: u32,
+    /// Commands sessions ran outside `vitrify check` and `vitrify note`:
+    /// none can run under Claude Code; where a role's shell is not
+    /// confined, this measures the bypass.
+    pub outside: u32,
+}
+
+/// The `reported` line's numbers: what sessions' reports said, with any
+/// outcome.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reported {
+    pub problems: u32,
+    pub decisions: u32,
+    pub questions: u32,
 }
 
 /// Every number of the report; `run.json` and the `run-ended` event carry
@@ -110,6 +136,8 @@ pub struct Figures {
     pub first_pass: FirstPass,
     pub failures: Failures,
     pub sessions: Sessions,
+    #[serde(default)]
+    pub reported: Reported,
     pub wall_seconds: u64,
     pub generate_seconds: u64,
     pub test_seconds: u64,
@@ -118,10 +146,59 @@ pub struct Figures {
     pub cost_usd: Option<f64>,
 }
 
+/// One role's model, effort, brief and tools, as a run used them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RoleLine {
+    pub role: String,
+    pub model: String,
+    pub effort: String,
+    pub brief: String,
+    pub tools: Vec<String>,
+}
+
+impl RoleLine {
+    /// `generate opus/medium lean`.
+    pub fn short(&self) -> String {
+        let model = if self.model.is_empty() {
+            "default"
+        } else {
+            &self.model
+        };
+        let effort = if self.effort.is_empty() {
+            String::new()
+        } else {
+            format!("/{}", self.effort)
+        };
+        format!("{} {model}{effort} {}", self.role, self.brief)
+    }
+
+    /// The short form with its tools, as the run's header shows it:
+    /// `generate opus/medium lean files,check,agents`.
+    pub fn full(&self) -> String {
+        let tools = if self.tools.is_empty() {
+            "no tools".to_string()
+        } else {
+            self.tools.join(",")
+        };
+        format!("{} {tools}", self.short())
+    }
+}
+
+/// The work branch a run left: its head and the mainline commit it was
+/// built on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkRef {
+    pub head: String,
+    pub base: String,
+}
+
 /// The report: a verdict, a line per SDD, the flaky rows, notes, and the figures.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Report {
     pub verdict: Verdict,
+    /// `repair`, or `handoff` for `vitrify run --handoff`.
+    #[serde(default)]
+    pub mode: String,
     pub sdds: Vec<SddLine>,
     #[serde(default)]
     pub flaky: Vec<Flaky>,
@@ -129,6 +206,13 @@ pub struct Report {
     /// checkout left as it was.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The work branch the run left, kept after a run that did not
+    /// complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkRef>,
+    /// Each role's model, effort, brief and tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<RoleLine>,
     pub figures: Figures,
 }
 
@@ -193,8 +277,19 @@ impl Report {
                     }
                     line
                 }
-                Outcome::Blocked { detail } => {
-                    format!("{:<label$}  {:<9}  {detail}", sdd.slug, "blocked")
+                Outcome::Blocked {
+                    detail,
+                    leads,
+                    bundle,
+                } => {
+                    let mut line = format!("{:<label$}  {:<9}  {detail}", sdd.slug, "blocked");
+                    if !leads.is_empty() {
+                        line.push_str(&format!(" · leads {}", leads.join(", ")));
+                    }
+                    if let Some(bundle) = bundle {
+                        line.push_str(&format!(" · {bundle}"));
+                    }
+                    line
                 }
                 Outcome::Clean => format!("{:<label$}  clean", sdd.slug),
             };
@@ -211,6 +306,13 @@ impl Report {
         for note in &self.notes {
             out.push_str(&format!("  {:<label$}  {note}\n", "note"));
         }
+        if let Some(work) = &self.work {
+            let short = work.head.get(..7).unwrap_or(&work.head);
+            out.push_str(&format!(
+                "  {:<label$}  refs/vitrify/work at {short} (kept)\n",
+                "work"
+            ));
+        }
         let f = &self.figures;
         out.push_str(&format!(
             "first pass  {} of {} tested SDDs passed their first test pass · {} of {} generated units needed no repair\n",
@@ -220,21 +322,32 @@ impl Report {
             f.first_pass.generated_units,
         ));
         out.push_str(&format!(
-            "failures    {}: {} attributed by path, {} by the judge · {} across units · repairs that fixed their failure: {} of {}\n",
+            "failures    {}: {} placed by path, {} unplaced · {} across units · repairs that fixed their failure: {} of {}\n",
             f.failures.total,
             f.failures.by_path,
-            f.failures.by_judge,
+            f.failures.unplaced,
             f.failures.across_units,
             f.failures.repairs_fixed,
             f.failures.repairs,
         ));
         out.push_str(&format!(
-            "sessions    {}: {} generate, {} repair · generate sessions that ran commands: {}\n",
+            "sessions    {}: {} generate, {} repair · checks {} ({} refused, {} capped) · commands outside vitrify check {}\n",
             f.sessions.total,
             f.sessions.generate,
             f.sessions.repair,
-            f.sessions.generate_ran_commands,
+            f.sessions.checks,
+            f.sessions.checks_refused,
+            f.sessions.checks_capped,
+            f.sessions.outside,
         ));
+        out.push_str(&format!(
+            "reported    problems {} · decisions {} · questions {}\n",
+            f.reported.problems, f.reported.decisions, f.reported.questions,
+        ));
+        if !self.roles.is_empty() {
+            let roles: Vec<String> = self.roles.iter().map(RoleLine::short).collect();
+            out.push_str(&format!("roles       {}\n", roles.join(" · ")));
+        }
         out.push_str(&format!(
             "{} · generate {} · test {} · {}",
             duration(f.wall_seconds),

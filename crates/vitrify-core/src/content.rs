@@ -33,8 +33,8 @@ pub struct Brief {
     pub when: &'static str,
 }
 
-/// The six briefs, in the order the index lists them.
-pub const BRIEFS: [Brief; 6] = [
+/// The five briefs, in the order the index lists them.
+pub const BRIEFS: [Brief; 5] = [
     Brief {
         task: "author",
         asset: Asset {
@@ -77,17 +77,8 @@ pub const BRIEFS: [Brief; 6] = [
             path: "briefs/repair.md",
             body: include_str!("../assets/briefs/repair.md"),
         },
-        reader: "a repair session, filled in by the run",
-        when: "a unit's code failed its SDD's checks; print it to see what a session is told",
-    },
-    Brief {
-        task: "judge",
-        asset: Asset {
-            path: "briefs/judge.md",
-            body: include_str!("../assets/briefs/judge.md"),
-        },
-        reader: "the judge, filled in by the run",
-        when: "a failure no path explains, or a unit out of repair attempts",
+        reader: "a repair session, filled in by the run or `vitrify repair`",
+        when: "an SDD's test pass failed; print it to see what a session is told",
     },
 ];
 
@@ -183,9 +174,9 @@ pub const SETTING_KEYS: [&str; 10] = [
     "mainline",
     "run.workers",
     "run.jobs",
-    "run.session_timeout_minutes",
-    "run.repair_attempts",
     "run.repair_cycles",
+    "run.stall_seconds",
+    "run.check_seconds",
     "run.worktree_dir",
     "lint.readset_budget_bytes",
     "harness.preferred",
@@ -206,16 +197,16 @@ struct ApprovalSlot {
 }
 
 /// The sign-off wording of the `author` and `change` briefs and the TDD schema.
-const APPROVAL_SLOTS: [ApprovalSlot; 9] = [
+const APPROVAL_SLOTS: [ApprovalSlot; 7] = [
     ApprovalSlot {
         placeholder: "{{approval:review}}",
         human: "Set `status: In Review` and hand the TDD to the human: its path, the decisions it makes, and its open questions. Revise it as they say.",
-        agent: "Set `status: In Review` while the TDD is checked against the readiness checklist at the end of `vitrify schema tdd`; revise every line that fails.",
+        agent: "Set `status: In Review` while you check the TDD against the readiness criteria at the end of `vitrify schema tdd`, and sharpen what does not meet them.",
     },
     ApprovalSlot {
         placeholder: "{{approval:signoff}}",
-        human: "Set `status: Approved` only when the human says it is approved. Never on your own judgment.",
-        agent: "Set `status: Approved` yourself when the readiness checklist at the end of `vitrify schema tdd` passes line by line, every line but `status is Approved`. If any line fails, stop and sharpen that line rather than approve.",
+        human: "Set `status: Approved` only when the human says it is approved. The design is theirs, and a run builds whatever an Approved TDD's SDDs say.",
+        agent: "Set `status: Approved` yourself once the TDD meets every readiness criterion at the end of `vitrify schema tdd` but the one on its status. When one is not met, sharpen the TDD rather than approve it: a run builds whatever an Approved TDD's SDDs say.",
     },
     ApprovalSlot {
         placeholder: "{{approval:author_handback}}",
@@ -223,34 +214,24 @@ const APPROVAL_SLOTS: [ApprovalSlot; 9] = [
         agent: "",
     },
     ApprovalSlot {
-        placeholder: "{{approval:author_never}}",
-        human: "set `status: Approved` without the human's word",
-        agent: "set `status: Approved` before every readiness-checklist line but `status is Approved` passes",
-    },
-    ApprovalSlot {
         placeholder: "{{approval:change_handback}}",
         human: "the TDD's approval; ",
         agent: "",
     },
     ApprovalSlot {
-        placeholder: "{{approval:change_never}}",
-        human: "set a TDD Approved without the human's word",
-        agent: "set a TDD Approved before every readiness-checklist line but `status is Approved` passes",
-    },
-    ApprovalSlot {
         placeholder: "{{approval:changes}}",
         human: "revisions the human approves",
-        agent: "revisions the agent approves after the readiness checklist passes",
+        agent: "revisions the agent approves once the readiness criteria are met",
     },
     ApprovalSlot {
         placeholder: "{{approval:owner}}",
         human: "Only the human who owns the design sets `Approved`.",
-        agent: "With `authoring.approval = \"agent\"`, the agent sets `status: Approved` itself once every line of the readiness checklist below passes except `status is Approved`. If any line fails, it stops and sharpens that line rather than approve.",
+        agent: "With `authoring.approval = \"agent\"`, the agent sets `status: Approved` itself once the TDD meets every readiness criterion below but the one on its status. When one is not met, it sharpens the TDD rather than approve it.",
     },
     ApprovalSlot {
         placeholder: "{{approval:revision}}",
         human: "The TDD goes to `In Review`, is revised, and is Approved again by the human. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.",
-        agent: "The TDD goes to `In Review`, is revised, and is Approved again by the agent once every line of the readiness checklist passes except `status is Approved`. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.",
+        agent: "The TDD goes to `In Review`, is revised, and is Approved again by the agent once it meets every readiness criterion but the one on its status. The SDD's text is then edited in place to match, the question resolved, and the units whose reading sets changed regenerate.",
     },
 ];
 
@@ -276,6 +257,78 @@ pub fn fill_settings(body: &str, settings: &Settings) -> String {
     let mut out = body.to_string();
     for (key, value) in settings {
         out = out.replace(&format!("{{{{{key}}}}}"), value);
+    }
+    out
+}
+
+/// Which variant blocks of a session brief (`generate`, `repair`) are kept:
+/// `{{#lean}}` or `{{#strict}}`, and the text of each tool the session has,
+/// `{{#check}}` and `{{#agents}}`. A `{{^name}}` block is kept when its flag
+/// is off. Each block opens and closes on a line of its own, `{{/name}}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BriefFlags {
+    /// The strict variant, for smaller models; the lean one otherwise.
+    pub strict: bool,
+    /// The session has `vitrify check` and `vitrify note`.
+    pub check: bool,
+    /// The session may hand work to subagents.
+    pub agents: bool,
+}
+
+impl BriefFlags {
+    /// What `vitrify brief <task>` prints: the variant, with every tool's text.
+    pub fn printed(strict: bool) -> BriefFlags {
+        BriefFlags {
+            strict,
+            check: true,
+            agents: true,
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<bool> {
+        match name {
+            "lean" => Some(!self.strict),
+            "strict" => Some(self.strict),
+            "check" => Some(self.check),
+            "agents" => Some(self.agents),
+            _ => None,
+        }
+    }
+}
+
+/// `body` with its variant blocks resolved for `flags`: a kept block loses
+/// its opening and closing lines, a dropped one goes whole. Blocks nest. A
+/// line naming a block no flag knows is left as it is.
+pub fn fill_blocks(body: &str, flags: &BriefFlags) -> String {
+    let mut out = String::with_capacity(body.len());
+    // whether each open block, innermost last, keeps its text
+    let mut open: Vec<(String, bool)> = Vec::new();
+    for line in body.split_inclusive('\n') {
+        let tag = line.trim();
+        let block = tag
+            .strip_prefix("{{")
+            .and_then(|t| t.strip_suffix("}}"))
+            .and_then(|t| {
+                let (kind, name) = t.split_at(t.char_indices().nth(1).map_or(t.len(), |(i, _)| i));
+                matches!(kind, "#" | "^" | "/").then_some((kind, name))
+            })
+            .filter(|(_, name)| flags.get(name).is_some());
+        match block {
+            Some(("/", name)) => {
+                if open.last().is_some_and(|(n, _)| n == name) {
+                    open.pop();
+                }
+            }
+            Some((kind, name)) => {
+                let on = flags.get(name).unwrap_or(false);
+                open.push((name.to_string(), if kind == "#" { on } else { !on }));
+            }
+            None => {
+                if open.iter().all(|(_, keep)| *keep) {
+                    out.push_str(line);
+                }
+            }
+        }
     }
     out
 }
@@ -357,7 +410,7 @@ pub fn index_body() -> String {
     let mut out = String::from(
         "# vitrify briefs\n\n\
          Print a brief with `vitrify brief <task>`, then read all of it, to its end line:\n\
-         every step is required.\n\n\
+         later steps rely on earlier ones.\n\n\
          | Task | Read by | When |\n\
          | --- | --- | --- |\n",
     );
@@ -366,9 +419,10 @@ pub fn index_body() -> String {
     }
     out.push_str(&format!("\n{}\n", in_parts_line()));
     out.push_str(
-        "\n`author`, `change` and `run` are yours to follow. `generate`, `repair` and `judge`\n\
-         are the prompts `vitrify run` gives its sessions: print one to see what a session is\n\
-         told, not to follow it.\n\n\
+        "\n`author`, `change` and `run` are yours to follow. `generate` and `repair` are the\n\
+         prompts `vitrify run` and `vitrify repair` give their sessions: print one to see what a\n\
+         session is told, not to follow it. `--variant strict` prints the variant for smaller\n\
+         models.\n\n\
          The schemas: `vitrify schema` prints the SDD schema and `vitrify schema tdd` the TDD\n\
          schema.\n",
     );
@@ -410,16 +464,19 @@ pub fn render_index(part: Option<usize>) -> Result<String, ContentError> {
     render("vitrify brief", &index_body(), part)
 }
 
-/// Brief `task` with its settings filled, in its frame.
+/// Brief `task` with its settings filled and its variant blocks resolved
+/// for `flags`, in its frame.
 pub fn render_brief(
     task: &str,
     part: Option<usize>,
     settings: &Settings,
+    flags: &BriefFlags,
 ) -> Result<String, ContentError> {
     let brief = brief(task).ok_or_else(|| ContentError::UnknownTask {
         task: task.to_string(),
     })?;
-    let body = fill_slots(brief.asset.body, settings);
+    let body = fill_blocks(brief.asset.body, flags);
+    let body = fill_slots(&body, settings);
     let body = fill_settings(&body, settings);
     render(&format!("vitrify brief {task}"), &body, part)
 }
@@ -444,7 +501,7 @@ pub const MAX_LINES: usize = 250;
 const FRAME_BYTES: usize = 2048;
 const FRAME_LINES: usize = 24;
 
-const READ_WHOLE: &str = "Never cut it, or a file you saved it to, with head, tail, grep or sed -n. If that end line is not in what you read, or your tool says it truncated the output";
+const READ_WHOLE: &str = "Never cut your first read of it with head, tail, grep or sed -n; once you have read it whole, grep a file you saved it to for what you need again. If that end line is not in what you read, or your tool says it truncated the output";
 
 /// `body` in its frame: whole when it fits in one part, else part `part` (the
 /// first when `None`) of its parts. `command` is the command that prints it,
@@ -547,7 +604,7 @@ fn in_parts(command: &str, parts: &[Part], k: usize, lines: usize, bytes: usize)
         ));
     }
     out.push_str(&format!(
-        "Never cut a part, or a file you saved it to, with head, tail, grep or sed -n. If its end line is not in what you read, or your tool says it truncated the output, run the part's command with `> <file>` and read the file to its end.\n\
+        "Never cut your first read of a part with head, tail, grep or sed -n; once you have read it whole, grep a file you saved it to for what you need again. If its end line is not in what you read, or your tool says it truncated the output, run the part's command with `> <file>` and read the file to its end.\n\
          \n\
          {}\n\
          \n\

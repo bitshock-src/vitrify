@@ -166,7 +166,7 @@ fn commands_set_to_none_are_skipped() {
 }
 
 #[test]
-fn a_build_failure_ends_the_pass() {
+fn a_build_failure_runs_lint_and_ends_the_pass() {
     let fx = fx();
     let plan = TestPlan {
         bootstrap: mark("bootstrap"),
@@ -177,10 +177,12 @@ fn a_build_failure_ends_the_pass() {
     };
     let (r, _) = run(&fx, &plan, 4);
     assert!(!r.passed && !r.cancelled);
-    assert_eq!(names(&r.steps), ["bootstrap", "build"]);
+    // Lint still runs, since its output often names the cause; Test and
+    // the rows need a build
+    assert_eq!(names(&r.steps), ["bootstrap", "build", "lint"]);
     assert_eq!(r.steps[1].exit, 3);
     assert_eq!(r.steps[1].tail, "broken");
-    assert_eq!(read(&fx.dirs.checkout.join("order")), "bootstrap\n");
+    assert_eq!(read(&fx.dirs.checkout.join("order")), "bootstrap\nlint\n");
 }
 
 #[test]

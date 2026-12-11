@@ -30,6 +30,7 @@ fn input(fx: &Fx, facts: &TreeFacts, generated: &[&str]) -> PublishInput {
         code: true,
         generated: ids(generated),
         repaired: Vec::new(),
+        hand_fixed: Vec::new(),
         questions: Vec::new(),
     }
 }
@@ -93,7 +94,7 @@ fn a_publish_without_origin_moves_mainline_and_records_the_state() {
             rec.code.as_deref(),
             Some(hash::code_hash(&model.tree, sdd.unit(id).unwrap()).as_str())
         );
-        assert_eq!(rec.blocked, None);
+        assert!(rec.blocked.is_empty());
     }
     assert_eq!(fx.recorded.lock().unwrap()["calc"], state);
     assert_eq!(fx.lock.lock().unwrap().tip, commit);
@@ -124,7 +125,7 @@ fn the_work_branch_stays_after_a_blocked_run() {
 #[test]
 fn a_publish_with_nothing_landed_is_tested() {
     assert_eq!(
-        subject("calc", &[], &[], &[]),
+        subject("calc", &[], &[], &[], &[]),
         "vitrify: publish calc — tested"
     );
     assert_eq!(
@@ -132,9 +133,10 @@ fn a_publish_with_nothing_landed_is_tested() {
             "calc",
             &ids(&["U-004", "U-005"]),
             &ids(&["U-004"]),
+            &ids(&["U-003"]),
             &ids(&["Q-012"])
         ),
-        "vitrify: publish calc — generated U-004, U-005; repaired U-004; asked Q-012"
+        "vitrify: publish calc — generated U-004, U-005; repaired U-004; fixed by hand U-003; asked Q-012"
     );
     let fx = Fx::calc();
     let facts = land::facts_at(&fx.ctx(), &fx.work(), 0).unwrap();
@@ -324,7 +326,7 @@ fn a_question_is_appended_to_decisions_and_recorded() {
     assert!(!decisions.contains("None."));
     let state = fx.state_at(&commit);
     let rec = state.unit("U-004").unwrap();
-    assert_eq!(rec.blocked.as_deref(), Some("Q-001"));
+    assert_eq!(rec.blocked, ["Q-001"]);
     assert!(rec.trace.is_some());
 
     // the next run gives U-004 no session, until the question is resolved
@@ -350,6 +352,7 @@ fn a_questions_only_publish_changes_no_code() {
         code: false,
         generated: ids(&ALL),
         repaired: Vec::new(),
+        hand_fixed: Vec::new(),
         questions: vec![("U-004".into(), "Which exit code for a usage error".into())],
     };
     let (commit, _, _, asked) = published(publish::publish(&fx.ctx(), &inp).unwrap());
@@ -393,6 +396,61 @@ fn questions_take_the_next_free_ids() {
         fresh,
         "# Decisions and questions — calc\n\n## Questions\n\n- **Q-001** (2026-11-27, open) — reported by run-1 on U-001: One? Blocks U-001.\n"
     );
+}
+
+#[test]
+fn an_append_leaves_every_earlier_byte_of_decisions_as_it_was() {
+    let qs = vec![
+        ("U-003".to_string(), "Round half up?".to_string()),
+        ("U-003".to_string(), "Signed zero?".to_string()),
+    ];
+    // trailing spaces, blank lines, and a placeholder an author wrote all
+    // stay; entries follow them
+    for text in [
+        "# D\n\n## Questions\n\n- **Q-001** (2026-01-01, open) — old.  \n\n\n",
+        "# D\n\n## Questions\n\nNone.\n",
+        "# D\n\n## Questions\n- **Q-001** (2026-01-01, open) — old.\n",
+    ] {
+        let (out, ids) = append_questions(Some(text.into()), "calc", "run-1", &qs, "2026-11-27");
+        assert!(out.starts_with(text), "{out:?}");
+        assert_eq!(ids.len(), 2);
+        assert!(
+            out.ends_with("on U-003: Signed zero? Blocks U-003.\n"),
+            "{out:?}"
+        );
+    }
+    // the one byte it may add is the final newline a file lacks
+    let text = "# D\n\n## Questions\n\n- **Q-001** (2026-01-01, open) — old.";
+    let (out, _) = append_questions(Some(text.into()), "calc", "run-1", &qs, "2026-11-27");
+    assert!(out.starts_with(&format!("{text}\n- **Q-002**")), "{out:?}");
+}
+
+#[test]
+fn a_session_with_several_questions_parks_its_unit_on_each() {
+    let fx = Fx::calc();
+    fx.land_reference("U-001", "calc/errors.py");
+    fx.land_reference("U-002", "calc/tokenizer.py");
+    let landed = fx.land_reference("U-003", "calc/evaluator.py");
+    let before = fx.show(&fx.main(), "specs/calc/decisions.md").unwrap();
+    let mut inp = input(&fx, &landed.facts, &["U-001", "U-002", "U-003"]);
+    inp.questions = vec![
+        ("U-004".into(), "Usage on stdout or stderr?".into()),
+        ("U-004".into(), "Exit 2 or 64?".into()),
+    ];
+    let (commit, _, _, asked) = published(publish::publish(&fx.ctx(), &inp).unwrap());
+    assert_eq!(asked, ["Q-001", "Q-002"]);
+    let decisions = fx.show(&commit, "specs/calc/decisions.md").unwrap();
+    assert!(decisions.starts_with(&before), "{decisions}");
+    let rec = fx.state_at(&commit);
+    assert_eq!(rec.unit("U-004").unwrap().blocked, ["Q-001", "Q-002"]);
+    // the unit stays parked while either is open
+    let one = decisions.replacen("open)", "resolved 2026-12-01)", 1);
+    let head = fx.commit_on_main("specs/calc/decisions.md", &one);
+    let next = next_plan(&fx, &head);
+    assert!(!next.unit("U-004").unwrap().wants_session());
+    let both = one.replacen("open)", "resolved 2026-12-01)", 1);
+    let head = fx.commit_on_main("specs/calc/decisions.md", &both);
+    assert!(next_plan(&fx, &head).unit("U-004").unwrap().wants_session());
 }
 
 #[test]

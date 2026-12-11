@@ -18,9 +18,11 @@ Options:
 
 Reads:   .vitrify/runs/ of this repository: the snapshot of the current or last run
 Writes:  nothing
-Prints:  each SDD's phase and pass, the sessions in flight, the failing steps, and the
-         report once the run has ended; for a run that died, a notice with a `kill`
-         command for each of its process groups still alive; before the first run,
+Prints:  the run's mode; each SDD's phase and pass; the sessions in flight, each with
+         how long its output has been quiet; the failing steps; the handoff bundles
+         written so far; and the report once the run has ended; for a run that died, a
+         notice with a `kill` command for each of its process groups still alive; for a
+         run an older vitrify recorded, a line saying so; before the first run,
          `no run yet → vitrify run`
          --follow: one line per event until the run ends, then the report
          --json: the snapshot (run.json) as JSON; with --follow, each event as JSON

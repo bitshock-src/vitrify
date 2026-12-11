@@ -5,10 +5,13 @@ expression: blocked_report().render()
 Blocked.
   calc   published  a1b2c3d  generated 3 · repaired 1 · 2 test passes
   api    published  b2c3d4e  1 test pass
-  web    blocked    U-004 asks Q-012: "Is a refund in the original currency?" (specs/web/decisions.md)
+  web    blocked    U-004 asks Q-012: "Is a refund in the original currency?" · leads U-004, calc:U-002 · .vitrify/runs/run-20261127T101500Z-p4242/handoff/web.md
   docs   clean
   flaky  calc row `pytest tests/test_io.py` failed beside others and passed alone
+  work   refs/vitrify/work at c3d4e5f (kept)
 first pass  1 of 2 tested SDDs passed their first test pass · 2 of 3 generated units needed no repair
-failures    1: 1 attributed by path, 0 by the judge · 0 across units · repairs that fixed their failure: 1 of 1
-sessions    5: 4 generate, 1 repair · generate sessions that ran commands: 0
+failures    1: 1 placed by path, 0 unplaced · 0 across units · repairs that fixed their failure: 1 of 1
+sessions    5: 4 generate, 1 repair · checks 12 (2 refused, 1 capped) · commands outside vitrify check 0
+reported    problems 2 · decisions 7 · questions 1
+roles       generate opus/medium lean · repair opus/high lean
 12m05s · generate 2m10s · test 9m10s · 1 repair cycle · $2.61

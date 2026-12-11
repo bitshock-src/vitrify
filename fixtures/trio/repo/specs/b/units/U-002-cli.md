@@ -15,11 +15,15 @@ consumes: [C-002, C-001]
 - **U-002.R2** — WHEN run with no argument or more than one, THE SYSTEM SHALL print
   `usage: python3 -m b TEXT` to standard error, nothing to standard output, and exit 2.
 
-## Implementation
+## Constraints
 
-- Create `b/__main__.py` exporting `main(argv)`, surface per C-002, ending with
+- Import only `summarize` from `b.summary` (C-001) and `sys`: the command line adds no rule of its
+  own.
+
+## Approach
+
+- `b/__main__.py` exports `main(argv)`, surface per C-002, and ends with
   `if __name__ == "__main__": sys.exit(main(sys.argv[1:]))`.
-- Import `summarize` from `b.summary` (C-001) and `sys`; nothing else.
 - The pre-written `tests/b/test_cli.py` checks this unit.
 
 ## Verification
